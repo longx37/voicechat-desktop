@@ -1,0 +1,25 @@
+# VoiceChat Desktop
+
+Windows 角色语音聊天客户端。使用 Python、PySide6 和 SQLite，支持双语文字、本地人设与记忆，以及可选的 Irodori-TTS 语音后台。
+
+## 运行
+
+```powershell
+py -3.10 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+```
+
+设置页可选择 ChatGPT 订阅、DeepSeek、千问或兼容服务。聊天、服务配置和登录信息使用本地 `data/`，凭据受 Windows DPAPI 保护。可用模型由当前服务与账号决定。
+
+## 本地配置
+
+默认角色支持文字聊天。若使用自己的角色和声音，请将示例分别复制到 `data/roles.json` 和 `data/speech-runtime.json`，然后填入本机路径。相对路径以客户端目录的上一级为起点，也可填写绝对路径。语音后台需要单独的 Irodori-TTS Python 环境、匹配底模和 codec。角色的 `folder/outputs/run` 下需要完整 LoRA 检查点。
+
+可以在 `characters/<角色 ID>/` 提供人设及剧情索引，在 `data/player.json` 设置显示名和读音。自选背景可保存为 `assets/game-background.png`。角色文件、背景、录音和本机数据应保存在忽略的路径中。
+
+运行回归检查：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```

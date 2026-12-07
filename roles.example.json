@@ -1,0 +1,10 @@
+{
+  "example": {
+    "name": "示例角色",
+    "style": "自然、体贴地交流。",
+    "folder": "LocalVoice",
+    "run": "example_lora",
+    "reference": "sample.wav",
+    "reference_dir": "reference"
+  }
+}

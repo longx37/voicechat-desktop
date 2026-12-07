@@ -1,0 +1,7 @@
+{
+  "repo": "Irodori-TTS",
+  "checkpoint": "LocalModels/Irodori-TTS-v4.1-Small/model.safetensors",
+  "codec": "LocalModels/Semantic-DACVAE-Japanese-32dim/weights.pth",
+  "hf_home": "LocalModels/huggingface",
+  "ffmpeg": "LocalTools/ffmpeg/bin"
+}
