@@ -13,6 +13,7 @@ __pycache__/
 !/tests/test_core.py
 !/tests/test_providers.py
 !/tests/test_reasoning.py
+!/tests/test_speech_delivery.py
 /.env
 /.env.*
 *.sqlite3

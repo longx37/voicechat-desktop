@@ -215,6 +215,12 @@ def build_context(character, history, memory=None, timing=None):
     if timing is None:
         _,timing = prepare_conversation(history)
     system += time_instructions(timing)
+    system += (
+        '\n可附加 voice_tone 字段，按角色这一句实际语气只选一种：'
+        'natural（日常）、gentle（轻柔）、concerned（担忧）、shy（害羞）、playful（打趣）、'
+        'serious（认真）、surprised（惊讶）、happy（开心）、angry（生气）、sad（伤心）。'
+        '语气不明确、只在提及或转述某种情绪时，按实际说话方式选择。ja 和 zh 中只写台词与翻译。'
+    )
     metadata['time_context'] = timing
     metadata['system_characters'] = len(system)
     return system, metadata

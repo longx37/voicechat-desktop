@@ -45,6 +45,7 @@ def main():
     runtime = None
     for line in sys.stdin:
         job = json.loads(line)
+        request_id = job.get('request_id')
         started = time.perf_counter()
         try:
             if not {'checkpoint', 'codec'} <= config.keys():
@@ -62,23 +63,23 @@ def main():
             with contextlib.redirect_stdout(sys.stderr):
                 from irodori_tts.inference_runtime import InferenceRuntime, RuntimeKey, SamplingRequest, save_wav
                 if runtime is None:
-                    emit('status', message='正在加载本地语音底模，首次加载需要一些时间…')
+                    emit('status', request_id=request_id, message='正在加载本地语音底模，首次加载需要一些时间…')
                     runtime = InferenceRuntime.from_key(RuntimeKey(
                         checkpoint=str(config['checkpoint']),
                         codec_repo=str(config['codec']),
                         model_device='cuda', model_precision='bf16', codec_device='cpu'))
-                emit('status', message='正在生成角色语音…')
+                emit('status', request_id=request_id, message='正在生成角色语音…')
                 inference_start = time.perf_counter()
                 result = runtime.synthesize(SamplingRequest(text=spoken,
                     ref_wav=job['reference'], lora_adapter=job['adapter'], num_steps=40, seed=42),
                     log_fn=lambda _: None)
                 save_wav(job['output'], result.audio, result.sample_rate)
-            emit('done', output=job['output'], total=time.perf_counter()-started,
+            emit('done', request_id=request_id, output=job['output'], total=time.perf_counter()-started,
                  inference=time.perf_counter()-inference_start,
                  adapter=job['adapter'], sample_rate=result.sample_rate,
                  active_adapters=list(runtime.model.active_adapters))
         except Exception as exc:
-            emit('error', message=str(exc))
+            emit('error', request_id=request_id, message=str(exc))
 
 
 if __name__ == '__main__':

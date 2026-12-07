@@ -1,6 +1,7 @@
 import html
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import threading
 import uuid
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTextEdit
 from auth import Auth, Cancelled
 import chat
 from providers import SERVICES, ServiceStore, model_info
-from core import APP, DATA, ROLES, History, atomic_json, default_voice, load_settings, speech_runtime, voice_catalog
+from core import APP, DATA, ROLES, History, atomic_json, default_voice, load_settings, speech_runtime, voice_catalog, voice_reference
 from persona import player_name, PACKS, stage_policy
 
 
@@ -54,6 +55,7 @@ class Window(QMainWindow):
         self.resize(1280, 720)
         self.settings = load_settings()
         self.history = History()
+        self.history.release_pending_voice()
         self.auth = Auth()
         self.services = ServiceStore(DATA)
         self.voices = voice_catalog()
@@ -186,10 +188,12 @@ class Window(QMainWindow):
     def change_role(self, *_):
         self.player.stop()
         chosen = self.settings.get('voices', {}).get(self.character)
-        preferred = next((v for v in self.voices if v['adapter'] == chosen), None) or default_voice(self.voices, self.character)
+        preferred = next((v for v in self.voices if v['role'] == self.character and v['adapter'] == chosen), None) or default_voice(self.voices, self.character)
         self.voice_picker.blockSignals(True)
         if preferred:
             self.voice_picker.setCurrentIndex(next(i for i, v in enumerate(self.voices) if v['adapter'] == preferred['adapter']))
+        else:
+            self.voice_picker.setCurrentIndex(-1)
         self.voice_picker.blockSignals(False)
         self.render_history()
         self.refresh_memory_view()
@@ -200,9 +204,9 @@ class Window(QMainWindow):
         if self.busy:
             return
         selected = self.voice_picker.currentData()
-        chosen = selected['adapter'] if selected else self.settings.get('voices', {}).get(self.character)
+        chosen = selected['adapter'] if selected and selected['role'] == self.character else self.settings.get('voices', {}).get(self.character)
         self.voices = voice_catalog()
-        preferred = next((v for v in self.voices if v['adapter'] == chosen), None) or default_voice(self.voices, self.character)
+        preferred = next((v for v in self.voices if v['role'] == self.character and v['adapter'] == chosen), None) or default_voice(self.voices, self.character)
         self.voice_picker.blockSignals(True)
         self.voice_picker.clear()
         for voice in self.voices:
@@ -242,7 +246,7 @@ class Window(QMainWindow):
             self.set_status('当前角色的自动记忆已清除，手动备注保留。')
 
     def render_history(self):
-        rows = self.history.messages(self.character)
+        rows = self.visible_messages()
         row = rows[-1] if rows else None
         self.dialogue_name.setText(player_name() if row and row['role'] == 'user' else ROLES[self.character]['name'])
         if row:
@@ -256,12 +260,22 @@ class Window(QMainWindow):
             from ui import render_history
             render_history(self)
 
+    def visible_messages(self):
+        return [row for row in self.history.messages(self.character) if not row['awaiting_voice']]
+
+    def selected_voice(self):
+        voice = self.voice_picker.currentData()
+        return voice if voice and voice['role'] == self.character else None
+
     def synthesize_history(self, message):
         if self.busy:
             return
-        voice = next((v for v in self.voices if v['adapter'] == message['voice']), self.voice_picker.currentData())
+        voice = (next((v for v in self.voices if v['adapter'] == message['voice'] and v['role'] == self.character), None)
+                 if message['voice'] else self.selected_voice())
         if voice:
-            self.start_speech(message['text'], voice, message['id'])
+            self.start_speech(message['text'], voice, message['id'], message['voice_tone'], autoplay=True)
+        else:
+            self.set_status('找不到这条回复绑定的声音，请检查角色的声音设置后重试。')
 
     def refresh_accounts(self):
         self.accounts.blockSignals(True)
@@ -324,7 +338,8 @@ class Window(QMainWindow):
     def run_task(self, action, kind):
         if self.busy:
             return
-        self.player.stop()
+        if kind != 'reply':
+            self.player.stop()
         self.set_busy(True)
         self.task = Task(action, kind, self)
         self.task.status.connect(self.set_status)
@@ -383,17 +398,19 @@ class Window(QMainWindow):
             self.set_status(task.result)
         elif task.kind == 'reply':
             result = task.result
-            voice = self.voice_picker.currentData()
+            voice = self.selected_voice()
+            tone = result.get('voice_tone', 'natural')
+            await_voice = bool(voice and self.autoplay.isChecked())
             message_id = self.history.add(self.character, 'assistant', result['ja'], result['zh'],
                                           voice=voice['adapter'] if voice else None, model=result['model'],
-                                          context=result.get('context'))
+                                          context=result.get('context'), voice_tone=tone, awaiting_voice=await_voice)
             self.history.update_memory(self.character,result.get('memory'),self.history.messages(self.character)[-31:])
             self.refresh_memory_view()
             self.render_history()
-            if voice:
-                self.start_speech(result['ja'], voice, message_id)
+            if await_voice:
+                self.start_speech(result['ja'], voice, message_id, tone, autoplay=True, awaiting_reply=True)
             else:
-                self.set_status('文字回复已保存；未找到声音模型。')
+                self.set_status('文字回复已保存。')
         task.deleteLater()
 
     def send_message(self):
@@ -422,26 +439,36 @@ class Window(QMainWindow):
         effort = self.reasoning.currentData()
         service = self.service_config()
         rows = self.history.messages(character)
-        self.set_status('正在等待 ' + SERVICES[self.provider.currentData()]['name'] + ' 回复…')
+        self.set_status('等待回复…')
         memory = self.history.memory(character)
         self.run_task(lambda c, s: chat.reply(self.auth, character, rows, model, c, effort, service, memory), 'reply')
 
-    def start_speech(self, text, voice, message_id):
-        self.player.stop()
+    def start_speech(self, text, voice, message_id, tone='natural', *, autoplay=False, awaiting_reply=False):
         self.set_busy(True)
-        output = DATA / 'audio' / (uuid.uuid4().hex + '.wav')
-        output.parent.mkdir(parents=True, exist_ok=True)
-        self.speech_job = {'text': text, **voice, 'output': str(output), 'message_id': message_id}
-        self.set_status('正在准备角色语音…')
-        if self.process.state() == QProcess.ProcessState.NotRunning:
-            self.speech_buffer = b''
-            self.process.start(str(speech_runtime()['repo'] / '.venv/Scripts/python.exe'), ['-u', str(APP / 'tts_worker.py')])
-            if not self.process.waitForStarted(3000):
-                self.speech_job = None
-                self.set_busy(False)
-                self.set_status('语音后台启动失败，请检查现有 TTS Python 环境。')
+        request_id = uuid.uuid4().hex
+        output = DATA / 'audio' / (request_id + '.wav')
+        self.speech_job = {
+            'request_id': request_id, 'text': text, 'adapter': voice['adapter'],
+            'reference': voice_reference(voice, tone), 'output': str(output), 'message_id': message_id,
+            'awaiting_reply': awaiting_reply,
+            'autoplay': autoplay and self.player.playbackState() != QMediaPlayer.PlaybackState.PlayingState,
+        }
+        self.set_status('等待回复…' if awaiting_reply else '正在生成语音…')
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            if self.process.state() == QProcess.ProcessState.NotRunning:
+                self.speech_buffer = b''
+                self.process.start(str(speech_runtime()['repo'] / '.venv/Scripts/python.exe'), ['-u', str(APP / 'tts_worker.py')])
+                if not self.process.waitForStarted(3000):
+                    raise OSError('语音后台启动失败，请检查 TTS 环境。')
+            if not self.speech_job:
                 return
-        self.process.write((json.dumps(self.speech_job, ensure_ascii=False) + '\n').encode('utf-8'))
+            payload = (json.dumps(self.speech_job, ensure_ascii=False) + '\n').encode('utf-8')
+            if self.process.write(payload) != len(payload):
+                self.process.kill()
+                raise OSError('无法提交语音任务。')
+        except (OSError, ValueError) as error:
+            self.finish_speech_failure(f'{error} 可在历史记录中重试。')
 
     def read_speech_log(self):
         data = bytes(self.process.readAllStandardError())
@@ -456,31 +483,45 @@ class Window(QMainWindow):
                 event = json.loads(line)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
-            if not self.speech_job:
-                continue
-            if event['type'] == 'status':
+            if isinstance(event, dict):
+                self.handle_speech_event(event)
+
+    def handle_speech_event(self, event):
+        job = self.speech_job
+        if not job or event.get('request_id') != job['request_id']:
+            return
+        if event.get('type') == 'status':
+            if not job['awaiting_reply']:
                 self.set_status(event['message'])
-            elif event['type'] == 'error':
-                self.speech_job = None
-                self.set_busy(False)
-                self.set_status('语音合成失败：' + event['message'] + '。文字回复已保留，可重试语音。')
-            elif event['type'] == 'done':
-                job = self.speech_job
-                self.speech_job = None
-                if job['message_id']:
-                    self.history.attach_audio(job['message_id'], event['output'], job['adapter'])
-                    self.render_history()
-                self.set_busy(False)
-                self.last_audio = event['output']
-                self.set_status(f'语音已生成 · 合成 {event["inference"]:.1f} 秒 · 可在历史记录中重播')
-                if self.autoplay.isChecked():
-                    self.play(event['output'])
+        elif event.get('type') == 'error':
+            self.finish_speech_failure('语音合成失败，可在历史记录中重试。' + event['message'])
+        elif event.get('type') == 'done':
+            try:
+                if event.get('output') != job['output'] or Path(job['output']).stat().st_size <= 44:
+                    raise OSError('语音文件无效。')
+                self.history.attach_audio(job['message_id'], job['output'], job['adapter'])
+            except (OSError, sqlite3.Error):
+                self.finish_speech_failure('语音文件未能保存，可在历史记录中重试。')
+                return
+            self.speech_job = None
+            self.render_history()
+            self.set_busy(False)
+            self.last_audio = job['output']
+            self.set_status('语音已生成，可在历史记录中重播。')
+            if job['autoplay']:
+                self.play(job['output'])
+
+    def finish_speech_failure(self, status):
+        job, self.speech_job = self.speech_job, None
+        if job:
+            self.history.release_pending_voice(job['message_id'])
+            self.render_history()
+        self.set_busy(False)
+        self.set_status(status)
 
     def speech_exit(self, *_):
         if self.speech_job:
-            self.speech_job = None
-            self.set_busy(False)
-            self.set_status('语音后台已退出。文字记录已保留，请重试；详细信息见 data/tts.log。')
+            self.finish_speech_failure('语音后台已退出，可在历史记录中重试。')
 
     def speech_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
@@ -492,15 +533,20 @@ class Window(QMainWindow):
             self.task.cancel.set()
             self.set_status('正在取消，请稍候…')
         elif self.speech_job:
-            self.speech_job = None
+            self.finish_speech_failure('已取消语音生成，可在历史记录中重试。')
             self.process.kill()
             self.process.waitForFinished(2000)
-            self.set_busy(False)
-            self.set_status('已取消语音生成。文字记录保留，下次生成会重新加载语音模型。')
 
     def play(self, path):
+        if self.speech_job:
+            self.speech_job['autoplay'] = False
         self.player.setSource(QUrl.fromLocalFile(str(path)))
         self.player.play()
+
+    def stop_playback(self):
+        if self.speech_job:
+            self.speech_job['autoplay'] = False
+        self.player.stop()
 
     def clear_history(self):
         self.clear_confirmation.show()

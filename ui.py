@@ -234,7 +234,7 @@ def build_ui(w, input_class):
     w.send.clicked.connect(w.send_message)
     w.input.send.connect(w.send_message)
     w.cancel.clicked.connect(w.cancel_work)
-    w.stop.clicked.connect(w.player.stop)
+    w.stop.clicked.connect(w.stop_playback)
     w.exit_button.clicked.connect(w.close)
     w.autoplay.toggled.connect(w.save_settings)
     w.fullscreen.toggled.connect(w.set_fullscreen)
@@ -416,7 +416,7 @@ def render_history(w):
         item = w.history_rows.takeAt(0)
         if item.widget():
             item.widget().deleteLater()
-    rows = w.history.messages(w.character)
+    rows = w.visible_messages()
     if not rows:
         w.history_rows.addWidget(QLabel('还没有对话记录。'))
     for row in rows:

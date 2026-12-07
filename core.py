@@ -18,6 +18,17 @@ def load_roles():
 
 
 ROLES = load_roles()
+VOICE_TONES = frozenset(('natural', 'gentle', 'concerned', 'shy', 'playful', 'serious',
+                         'surprised', 'happy', 'angry', 'sad'))
+
+
+def normalize_voice_tone(value):
+    return value if isinstance(value, str) and value in VOICE_TONES else 'natural'
+
+
+def voice_reference(voice, tone):
+    candidate = voice.get('references', {}).get(normalize_voice_tone(tone))
+    return candidate if candidate and Path(candidate).is_file() else voice['reference']
 
 
 def speech_runtime():
@@ -46,13 +57,15 @@ def voice_catalog():
             continue
         folder = ROOT / role['folder']
         reference = folder / role.get('reference_dir', 'voice_original') / role['reference']
+        references = {tone: str(ROOT / path) for tone, path in role.get('reference_presets', {}).items()
+                      if tone in VOICE_TONES and tone != 'natural'}
         for adapter in sorted((folder / 'outputs' / role['run']).glob('checkpoint*')):
             if not (adapter / 'adapter_config.json').is_file():
                 continue
             if not (adapter / 'adapter_model.safetensors').is_file() or not reference.is_file():
                 continue
             voices.append({'role': role_id, 'name': role['name'] + ' · ' + adapter.name,
-                           'adapter': str(adapter), 'reference': str(reference)})
+                           'adapter': str(adapter), 'reference': str(reference), 'references': references})
     return voices
 
 
@@ -74,8 +87,14 @@ class History:
                 text TEXT NOT NULL, translation TEXT NOT NULL DEFAULT '',
                 audio TEXT, voice TEXT, model TEXT,
                 created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
-            if 'context_json' not in {r[1] for r in db.execute('PRAGMA table_info(messages)')}:
-                db.execute("ALTER TABLE messages ADD COLUMN context_json TEXT NOT NULL DEFAULT ''")
+            columns = {r[1] for r in db.execute('PRAGMA table_info(messages)')}
+            for name, definition in (
+                ('context_json', "TEXT NOT NULL DEFAULT ''"),
+                ('voice_tone', "TEXT NOT NULL DEFAULT 'natural'"),
+                ('awaiting_voice', 'INTEGER NOT NULL DEFAULT 0'),
+            ):
+                if name not in columns:
+                    db.execute(f'ALTER TABLE messages ADD COLUMN {name} {definition}')
             db.execute('''CREATE TABLE IF NOT EXISTS character_memory (
                 character TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
                 source_id INTEGER, quote TEXT NOT NULL DEFAULT '',
@@ -101,18 +120,28 @@ class History:
             return [dict(r) for r in db.execute(
                 'SELECT * FROM messages WHERE character=? ORDER BY id', (character,))]
 
-    def add(self, character, role, text, translation='', audio=None, voice=None, model=None, context=None):
+    def add(self, character, role, text, translation='', audio=None, voice=None, model=None, context=None,
+            voice_tone='natural', awaiting_voice=False):
         with self.connect() as db:
             cursor = db.execute('''INSERT INTO messages
-                (character,role,text,translation,audio,voice,model,context_json) VALUES (?,?,?,?,?,?,?,?)''',
+                (character,role,text,translation,audio,voice,model,context_json,voice_tone,awaiting_voice)
+                VALUES (?,?,?,?,?,?,?,?,?,?)''',
                 (character, role, text, translation, audio, voice, model,
-                 json.dumps(context,ensure_ascii=False) if context else ''))
+                 json.dumps(context,ensure_ascii=False) if context else '',
+                 normalize_voice_tone(voice_tone), int(awaiting_voice)))
             return cursor.lastrowid
 
     def attach_audio(self, message_id, audio, voice=None):
         with self.connect() as db:
-            db.execute('UPDATE messages SET audio=?, voice=COALESCE(?,voice) WHERE id=?',
+            db.execute('UPDATE messages SET audio=?, voice=COALESCE(?,voice), awaiting_voice=0 WHERE id=?',
                        (str(audio), voice, message_id))
+
+    def release_pending_voice(self, message_id=None):
+        with self.connect() as db:
+            if message_id is None:
+                db.execute('UPDATE messages SET awaiting_voice=0 WHERE awaiting_voice=1')
+            else:
+                db.execute('UPDATE messages SET awaiting_voice=0 WHERE id=?', (message_id,))
 
     def clear(self, character):
         with self.connect() as db:
@@ -195,6 +224,8 @@ def parse_reply(text):
     reply = {k: result[k].strip() for k in ('ja', 'zh')}
     if isinstance(result.get('memory'),dict):
         reply['memory'] = result['memory']
+    if 'voice_tone' in result:
+        reply['voice_tone'] = normalize_voice_tone(result['voice_tone'])
     return reply
 
 
