@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QEvent, QRectF, Qt, QSize, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
     QToolButton, QVBoxLayout, QWidget)
 
 from core import APP, ROLES
@@ -69,7 +69,7 @@ class ScenePage(QWidget):
         return super().eventFilter(watched, event)
 
     def show_page(self):
-        for page in (self.owner.settings_page, self.owner.history_page):
+        for page in (self.owner.settings_page, self.owner.history_page, self.owner.recordings_page):
             page.hide()
         self.owner.play_view.hide()
         self.setGeometry(self.parentWidget().rect())
@@ -215,6 +215,7 @@ def build_ui(w, input_class):
 
     build_settings(w)
     build_history(w)
+    build_recordings(w)
     w.roles.currentIndexChanged.connect(w.change_role)
     w.voice_picker.currentIndexChanged.connect(w.save_settings)
     w.memory_notes.textChanged.connect(w.save_memory_notes)
@@ -244,6 +245,78 @@ def build_ui(w, input_class):
     w.set_busy(False)
 
 
+def build_recordings(w):
+    w.recordings_page = ScenePage(w)
+    layout, heading = page_layout(w.recordings_page, '录音管理', '本机保存的对话语音')
+    refresh = QPushButton('刷新')
+    refresh.clicked.connect(lambda: render_recordings(w))
+    heading.addWidget(refresh)
+    w.recording_list = QListWidget()
+    layout.addWidget(w.recording_list, 1)
+    w.recording_status = QLabel()
+    w.recording_status.setWordWrap(True)
+    layout.addWidget(w.recording_status)
+    controls = QHBoxLayout()
+    w.resume_recording = QPushButton('恢复中断的任务')
+    w.resume_recording.clicked.connect(w.resume_saved_speech)
+    controls.addWidget(w.resume_recording)
+    w.discard_recording = QPushButton('放弃中断的任务')
+    w.discard_recording.clicked.connect(w.discard_saved_speech)
+    controls.addWidget(w.discard_recording)
+    controls.addStretch()
+    play = QPushButton('播放')
+    play.clicked.connect(lambda: w.play(selected_recording(w)))
+    controls.addWidget(play)
+    stop = QPushButton('停止播放')
+    stop.clicked.connect(w.stop_playback)
+    controls.addWidget(stop)
+    delete = QPushButton('删除选中的录音')
+    delete.clicked.connect(lambda: w.delete_recording(selected_recording(w)))
+    controls.addWidget(delete)
+    def update_selection(current, _previous):
+        play.setEnabled(current is not None)
+        delete.setEnabled(current is not None)
+    w.recording_list.currentItemChanged.connect(update_selection)
+    play.setEnabled(False)
+    delete.setEnabled(False)
+    layout.addLayout(controls)
+    page_footer(w.recordings_page, layout)
+
+
+def selected_recording(w):
+    item = w.recording_list.currentItem()
+    return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+
+def show_recordings(w):
+    render_recordings(w)
+    w.recordings_page.show_page()
+
+
+def render_recordings(w):
+    job = w.history.pending_speech_job()
+    selected = selected_recording(w)
+    w.recording_list.clear()
+    for recording in w.recordings.recordings(job['output'] if job else None):
+        message = recording.message
+        text = ' '.join(message['text'].split()) if message else recording.path.name
+        if message:
+            role = ROLES.get(message['character'], {}).get('name', message['character'])
+            text = f"{role} · {message['created']} · {text[:100]}"
+        length = f'{recording.seconds:.2f} 秒' if recording.seconds is not None else '时长无法读取'
+        item = QListWidgetItem(f'{text}\n{length} · {recording.size / 1024:.1f} KiB')
+        item.setData(Qt.ItemDataRole.UserRole, str(recording.path))
+        w.recording_list.addItem(item)
+        if str(recording.path) == selected:
+            w.recording_list.setCurrentItem(item)
+    for action in (w.resume_recording, w.discard_recording):
+        action.setEnabled(bool(job and not w.busy))
+    if job:
+        w.recording_status.setText('语音正在生成。' if w.busy else '有一条语音任务可以恢复。')
+    elif not w.recording_list.count():
+        w.recording_status.setText('暂无保存的录音。')
+    else:
+        w.recording_status.clear()
 def build_settings(w):
     w.settings_page = ScenePage(w)
     w.settings_page.setObjectName('settingsOverlay')
@@ -344,6 +417,14 @@ def build_settings(w):
     form.addRow('自动记忆', w.memory_info)
     w.reset_memory = QPushButton('清除当前角色的自动记忆')
     form.addRow(w.reset_memory)
+    backup_controls = QHBoxLayout()
+    export_backup = QPushButton('备份聊天')
+    export_backup.clicked.connect(w.export_chat_backup)
+    backup_controls.addWidget(export_backup)
+    restore_backup = QPushButton('从备份恢复')
+    restore_backup.clicked.connect(w.restore_chat_backup)
+    backup_controls.addWidget(restore_backup)
+    form.addRow('本地聊天', backup_controls)
     content.addLayout(form)
     w.service_note = QLabel()
     w.service_note.setWordWrap(True)
@@ -367,6 +448,9 @@ def build_history(w):
     w.history_title = QLabel('对话记录')
     w.history_title.setObjectName('pageRole')
     heading.addWidget(w.history_title)
+    recordings = QPushButton('录音管理')
+    recordings.clicked.connect(lambda: show_recordings(w))
+    heading.addWidget(recordings)
     w.clear = button('clear', '清空当前角色的对话记录')
     heading.addWidget(w.clear)
     w.clear_confirmation = QWidget()

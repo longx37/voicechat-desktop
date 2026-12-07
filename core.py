@@ -2,7 +2,8 @@
 import json
 import os
 import sqlite3
-from contextlib import contextmanager
+import tempfile
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
@@ -104,6 +105,8 @@ class History:
                 through_id INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '')''')
             if 'context_after_id' not in {r[1] for r in db.execute('PRAGMA table_info(conversation_state)')}:
                 db.execute('ALTER TABLE conversation_state ADD COLUMN context_after_id INTEGER NOT NULL DEFAULT 0')
+            db.execute('''CREATE TABLE IF NOT EXISTS speech_job (
+                slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)''')
 
     @contextmanager
     def connect(self):
@@ -121,7 +124,7 @@ class History:
                 'SELECT * FROM messages WHERE character=? ORDER BY id', (character,))]
 
     def add(self, character, role, text, translation='', audio=None, voice=None, model=None, context=None,
-            voice_tone='natural', awaiting_voice=False):
+            voice_tone='natural', awaiting_voice=False, speech_job=None):
         with self.connect() as db:
             cursor = db.execute('''INSERT INTO messages
                 (character,role,text,translation,audio,voice,model,context_json,voice_tone,awaiting_voice)
@@ -129,7 +132,89 @@ class History:
                 (character, role, text, translation, audio, voice, model,
                  json.dumps(context,ensure_ascii=False) if context else '',
                  normalize_voice_tone(voice_tone), int(awaiting_voice)))
-            return cursor.lastrowid
+            message_id = cursor.lastrowid
+            if speech_job:
+                speech_job['message_id'] = message_id
+                self._save_speech_job(db, speech_job)
+            return message_id
+
+    @staticmethod
+    def _save_speech_job(db, job):
+        db.execute('INSERT OR REPLACE INTO speech_job(slot,payload) VALUES (1,?)',
+                   (json.dumps(job, ensure_ascii=False),))
+
+    def save_speech_job(self, job):
+        with self.connect() as db:
+            self._save_speech_job(db, job)
+
+    def pending_speech_job(self):
+        with self.connect() as db:
+            row = db.execute('SELECT payload FROM speech_job WHERE slot=1').fetchone()
+            return json.loads(row['payload']) if row else None
+
+    def finish_speech_job(self, job, *, completed=False, keep=False):
+        with self.connect() as db:
+            if completed:
+                db.execute('UPDATE messages SET audio=?, voice=?, awaiting_voice=0 WHERE id=?',
+                           (job['output'], job['adapter'], job['message_id']))
+            else:
+                db.execute('UPDATE messages SET awaiting_voice=0 WHERE id=?', (job['message_id'],))
+            if not keep:
+                db.execute('DELETE FROM speech_job WHERE slot=1')
+
+    def recording_messages(self):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute(
+                'SELECT id,character,text,created,audio FROM messages WHERE audio IS NOT NULL ORDER BY id')]
+
+    def detach_recordings(self, message_ids):
+        with self.connect() as db:
+            db.executemany('UPDATE messages SET audio=NULL WHERE id=?', [(value,) for value in message_ids])
+
+    def export_backup(self, target):
+        target = Path(target).resolve()
+        if target == self.path.resolve():
+            raise ValueError('请选择一个独立的备份文件。')
+        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+            staged = Path(folder) / 'backup.sqlite3'
+            with self.connect() as source, closing(sqlite3.connect(staged)) as backup:
+                source.backup(backup)
+                backup.execute('DELETE FROM speech_job')
+                backup.execute('UPDATE messages SET awaiting_voice=0 WHERE awaiting_voice=1')
+                backup.commit()
+            os.replace(staged, target)
+
+    def restore_backup(self, source_path, rollback_path):
+        source_path = Path(source_path).resolve()
+        if source_path == self.path.resolve():
+            raise ValueError('请选择一个独立的备份文件。')
+        with tempfile.TemporaryDirectory(dir=self.path.parent) as folder:
+            staged = Path(folder) / 'restore.sqlite3'
+            with closing(sqlite3.connect(source_path.as_uri() + '?mode=ro', uri=True)) as source, \
+                 closing(sqlite3.connect(staged)) as staging:
+                source.execute('PRAGMA trusted_schema=OFF')
+                schema = {name for name, kind in source.execute(
+                    "SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'") if kind == 'table'}
+                tables = {'messages', 'character_memory', 'conversation_state', 'speech_job'}
+                if not {'messages', 'character_memory', 'conversation_state'} <= schema <= tables:
+                    raise ValueError('该文件不是可识别的聊天备份。')
+                if source.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') OR sql LIKE 'CREATE VIRTUAL TABLE%'").fetchone():
+                    raise ValueError('备份包含不支持的数据库结构。')
+                if source.execute('PRAGMA quick_check').fetchone() != ('ok',):
+                    raise ValueError('备份数据库无法通过完整性检查。')
+                source.backup(staging)
+            candidate = History(staged)
+            with candidate.connect() as restored, self.connect() as current:
+                for table in tables:
+                    existing = {row[1] for row in current.execute(f'PRAGMA table_info({table})')}
+                    incoming = {row[1] for row in restored.execute(f'PRAGMA table_info({table})')}
+                    if existing != incoming:
+                        raise ValueError('备份的表结构与当前版本不兼容。')
+                restored.execute('DELETE FROM speech_job')
+                restored.execute('UPDATE messages SET awaiting_voice=0 WHERE awaiting_voice=1')
+                restored.commit()
+                self.export_backup(rollback_path)
+                restored.backup(current)
 
     def attach_audio(self, message_id, audio, voice=None):
         with self.connect() as db:
