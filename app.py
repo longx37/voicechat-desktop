@@ -225,7 +225,6 @@ class Window(QMainWindow):
         self.render_history()
         self.refresh_memory_view()
         self.refresh_appearance_controls()
-        self.scene_role.setText(ROLES[self.character]['name'] + ' · ' + SERVICES[self.provider.currentData()]['name'])
         self.save_settings()
 
     def refresh_voices(self, *_):
@@ -341,7 +340,6 @@ class Window(QMainWindow):
         self.player.stop()
         self.account_panel.setVisible(subscription)
         self.api_panel.setVisible(not subscription)
-        self.scene_role.setText(ROLES[self.character]['name'] + ' · ' + SERVICES[provider]['name'])
         self.models.blockSignals(True)
         self.models.clear()
         self.models.setEditable(not subscription)
@@ -918,18 +916,15 @@ def apply_style(application):
         QMainWindow, QWidget#stage { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #171d2a,stop:1 #0d111b); }
         QDialog { background:#1a202d; }
         QWidget#emptyScene { background:transparent; }
-        QLabel#brand { color:#f0e7d7; font-size:11px; letter-spacing:3px; background:rgba(20,20,20,100); padding:4px; }
-        QLabel#sceneRole { color:#f0e7d7; font-size:12px; background:rgba(20,20,20,100); padding:4px; }
-        QFrame#dialogue { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,
-            stop:0 rgba(255,248,233,205),stop:1 rgba(248,234,211,225));
-            border:1px solid rgba(181,151,114,130); border-radius:12px; }
+        QLabel#brand { color:#fff0d9; font-size:11px; letter-spacing:2px; background:transparent; }
+        QFrame#dialogue { background:rgba(255,248,233,205);
+            border:1px solid rgba(181,151,114,130); border-radius:8px; }
         QLabel#speaker { color:#85613c; font-size:16px; font-weight:600; background:transparent; }
         QTextBrowser#dialogueText { background:transparent; border:0; padding:0; }
         QTextEdit#messageInput { background:rgba(253,245,230,238); color:#594635;
-            border:1px solid rgba(180,149,109,180); border-radius:10px; padding:12px;
+            border:1px solid rgba(180,149,109,180); border-radius:7px; padding:5px 9px;
             selection-background-color:#d8bb96; selection-color:#453323; }
-        QLabel#status { color:#6e5945; background:rgba(251,241,222,190); font-size:11px;
-            padding:4px 8px; border-radius:5px; }
+        QLabel#status { color:#fff5e6; background:transparent; font-size:11px; }
         QTextBrowser, QTextEdit, QComboBox, QLineEdit { background:#242d3c; border:1px solid #3c4558;
             border-radius:5px; padding:6px; selection-background-color:#5c5872; }
         QToolButton { background:#202634; border:1px solid #3b3e4b; border-radius:12px; }

@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QEvent, QRectF, Qt, QSize, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
+    QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
     QTabWidget, QSlider, QProgressBar, QToolButton, QVBoxLayout, QWidget)
 
 from core import APP, ROLES
@@ -150,6 +150,14 @@ def button(name, description, parent=None):
     return result
 
 
+def scene_control(name, description):
+    control = button(name, description)
+    control.setObjectName('gameControl')
+    control.setIcon(icon(name, '#50392c'))
+    control.setFixedSize(44, 40)
+    return control
+
+
 def build_ui(w, input_class):
     w.setMinimumSize(830, 650)
     root = Scene()
@@ -159,20 +167,17 @@ def build_ui(w, input_class):
     root_layout.setContentsMargins(0, 0, 0, 0)
     root_layout.addWidget(w.play_view)
     main = QVBoxLayout(w.play_view)
-    main.setContentsMargins(28, 24, 28, 18)
-    main.setSpacing(12)
+    main.setContentsMargins(28, 22, 28, 12)
+    main.setSpacing(6)
     header = QHBoxLayout()
     brand = QLabel('V O I C E C H A T')
     brand.setObjectName('brand')
     header.addWidget(brand)
     header.addStretch()
-    w.scene_role = QLabel()
-    w.scene_role.setObjectName('sceneRole')
-    header.addWidget(w.scene_role)
-    letter = button('letter','今日来信')
+    letter = scene_control('letter','今日来信')
     letter.clicked.connect(lambda: show_letter(w))
     header.addWidget(letter)
-    bond = button('bond','关系手账')
+    bond = scene_control('bond','关系手账')
     bond.clicked.connect(lambda: show_bond(w))
     header.addWidget(bond)
     main.addLayout(header)
@@ -182,22 +187,24 @@ def build_ui(w, input_class):
     dialogue = QFrame()
     w.dialogue_panel = dialogue
     dialogue.setObjectName('dialogue')
+    dialogue.setMaximumHeight(124)
     dialogue_layout = QVBoxLayout(dialogue)
-    dialogue_layout.setContentsMargins(24, 16, 24, 14)
+    dialogue_layout.setContentsMargins(18, 8, 18, 8)
+    dialogue_layout.setSpacing(3)
     w.dialogue_name = QLabel()
     w.dialogue_name.setObjectName('speaker')
     dialogue_layout.addWidget(w.dialogue_name)
     w.transcript = QTextBrowser()
     w.transcript.setObjectName('dialogueText')
-    w.transcript.setMinimumHeight(90)
-    w.transcript.setMaximumHeight(130)
+    w.transcript.setMinimumHeight(58)
+    w.transcript.setMaximumHeight(87)
     w.transcript.setOpenLinks(False)
     dialogue_layout.addWidget(w.transcript)
-    main.addWidget(dialogue)
-    bottom = QHBoxLayout()
-    bottom.setSpacing(24)
-    typing = QVBoxLayout()
-    typing.setSpacing(6)
+    bottom = QGridLayout()
+    bottom.setHorizontalSpacing(12)
+    bottom.setVerticalSpacing(6)
+    bottom.setColumnStretch(0, 1)
+    bottom.addWidget(dialogue, 0, 0)
     w.input = input_class()
     w.input.setObjectName('messageInput')
     w.input.setPlaceholderText('在这里输入中文…    Enter 发送 · Shift+Enter 换行')
@@ -205,36 +212,36 @@ def build_ui(w, input_class):
     palette = w.input.palette()
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor('#96816c'))
     w.input.setPalette(palette)
-    w.input.setFixedHeight(58)
-    typing.addWidget(w.input)
+    w.input.setFixedHeight(42)
+    bottom.addWidget(w.input, 1, 0)
     w.status = QLabel()
     w.status.setObjectName('status')
     w.status.setWordWrap(True)
-    w.status.setMinimumHeight(28)
-    w.status.setMaximumHeight(48)
-    typing.addWidget(w.status)
-    bottom.addLayout(typing, 1)
+    w.status.setTextFormat(Qt.TextFormat.PlainText)
+    w.status.setMinimumHeight(18)
+    w.status.setMaximumHeight(34)
+    shadow = QGraphicsDropShadowEffect(w.status)
+    shadow.setColor(QColor('#241710'))
+    shadow.setOffset(0, 1)
+    shadow.setBlurRadius(5)
+    w.status.setGraphicsEffect(shadow)
     w.controls = QWidget()
     w.controls.setObjectName('gameControls')
     controls = QGridLayout(w.controls)
     controls.setContentsMargins(0, 0, 0, 0)
-    controls.setSpacing(8)
-    w.open_settings = button('settings', '设置：角色、声音和 AI 服务')
-    w.open_history = button('history', '历史记录')
-    w.cancel = button('cancel', '取消正在生成的内容')
-    w.stop = button('stop', '停止播放')
-    w.send = button('send', '发送消息')
-    w.exit_button = button('exit', '退出软件')
-    for control, glyph, row, column in ((w.send, 'send', 0, 0), (w.stop, 'stop', 0, 1),
-            (w.cancel, 'cancel', 0, 2),
-            (w.open_history, 'history', 1, 0), (w.open_settings, 'settings', 1, 1),
-            (w.exit_button, 'exit', 1, 2)):
-        control.setObjectName('gameControl')
-        control.setIcon(icon(glyph, '#50392c'))
-        control.setFixedSize(46, 44)
+    controls.setSpacing(6)
+    w.open_settings = scene_control('settings', '设置：角色、声音和 AI 服务')
+    w.open_history = scene_control('history', '历史记录')
+    w.cancel = scene_control('cancel', '取消正在生成的内容')
+    w.stop = scene_control('stop', '停止播放')
+    w.send = scene_control('send', '发送消息')
+    w.exit_button = scene_control('exit', '退出软件')
+    for control, row, column in ((w.send, 0, 0), (w.stop, 0, 1), (w.cancel, 0, 2),
+            (w.open_history, 1, 0), (w.open_settings, 1, 1), (w.exit_button, 1, 2)):
         controls.addWidget(control, row, column)
-    bottom.addWidget(w.controls, 0, Qt.AlignmentFlag.AlignBottom)
+    bottom.addWidget(w.controls, 0, 1, 2, 1, Qt.AlignmentFlag.AlignBottom)
     main.addLayout(bottom)
+    main.addWidget(w.status)
     w.setCentralWidget(root)
 
     build_settings(w)
@@ -620,6 +627,7 @@ def build_settings(w):
 def build_history(w):
     w.history_page = ScenePage(w)
     layout, heading = page_layout(w.history_page, 'Back Log', '对话回顾')
+    layout.setContentsMargins(32, 28, 32, 24)
     w.history_title = QLabel('对话记录')
     w.history_title.setObjectName('pageRole')
     heading.addWidget(w.history_title)
@@ -640,9 +648,6 @@ def build_history(w):
     confirmation.addWidget(decline)
     w.clear_confirmation.hide()
     layout.addWidget(w.clear_confirmation)
-    body = QHBoxLayout()
-    body.setContentsMargins(0, 0, 0, 0)
-    body.addStretch(3)
     scroll = w.history_scroll = QScrollArea()
     scroll.setObjectName('backlogScroll')
     scroll.setWidgetResizable(True)
@@ -652,12 +657,11 @@ def build_history(w):
     container = QWidget()
     container.setObjectName('backlogContent')
     w.history_rows = QVBoxLayout(container)
-    w.history_rows.setContentsMargins(8, 8, 28, 24)
-    w.history_rows.setSpacing(42)
+    w.history_rows.setContentsMargins(12, 8, 16, 20)
+    w.history_rows.setSpacing(26)
     w.history_rows.setAlignment(Qt.AlignmentFlag.AlignTop)
     scroll.setWidget(container)
-    body.addWidget(scroll, 8)
-    layout.addLayout(body, 1)
+    layout.addWidget(scroll, 1)
     page_footer(w.history_page, layout)
 
 
@@ -683,7 +687,7 @@ def render_history(w):
         frame.setObjectName('backlogEntry')
         line = QHBoxLayout(frame)
         line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(20)
+        line.setSpacing(14)
         user = row['role'] == 'user'
         if not user:
             audio = row['audio']
@@ -697,7 +701,7 @@ def render_history(w):
                 play.clicked.connect(lambda checked=False, message=dict(row): w.synthesize_history(message))
             line.addWidget(play, 0, Qt.AlignmentFlag.AlignTop)
         else:
-            line.addSpacing(44)
+            line.addSpacing(58)
         content = QLabel('<span style="font-size:18px;color:#e0cda9"><b>' + html.escape(player_name() if user else ROLES[w.character]['name']) + '</b></span><br><br>' +
                          '<span style="font-size:19px">' + html.escape(row['text']).replace('\n', '<br>') + '</span>' +
                          ('<br><br><span style="font-size:15px;color:#b6b2ac">' + html.escape(row['translation']).replace('\n', '<br>') + '</span>' if row['translation'] else ''))
