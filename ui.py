@@ -3,7 +3,7 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEvent, QRectF, Qt, QSize, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
     QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
     QTabWidget, QSlider, QProgressBar, QToolButton, QVBoxLayout, QWidget)
@@ -41,7 +41,25 @@ class Scene(QWidget):
         self._art_paths = (background, portrait)
         self.background = QPixmap(str(background or APP / 'assets/game-background.png'))
         self.portrait = QPixmap(str(portrait)) if portrait else QPixmap()
+        self.portrait_source = QRectF(self.portrait.rect())
+        if not self.portrait.isNull() and self.portrait.hasAlphaChannel():
+            alpha = self.portrait.toImage().convertToFormat(QImage.Format.Format_Alpha8)
+            pixels = alpha.constBits()
+            stride = alpha.bytesPerLine()
+            for row in range(alpha.height() - 1, -1, -1):
+                start = row * stride
+                if pixels[start:start + alpha.width()].tobytes().rstrip(b'\0'):
+                    self.portrait_source.setHeight(row + 1)
+                    break
         self.update()
+
+    def portrait_target(self):
+        source = self.portrait_source
+        if source.isEmpty():
+            return QRectF()
+        height = self.height() * 1.12
+        width = height * source.width() / source.height()
+        return QRectF((self.width() - width) / 2, self.height() * .09, width, height)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -60,10 +78,7 @@ class Scene(QWidget):
                 source = QRectF(0, (height-cropped_height)/2, width, cropped_height)
             painter.drawPixmap(QRectF(self.rect()), self.background, source)
         if not self.portrait.isNull():
-            height = self.height() * .94
-            width = height * self.portrait.width() / self.portrait.height()
-            target = QRectF((self.width()-width)/2, self.height()*.10, width, height)
-            painter.drawPixmap(target, self.portrait, QRectF(self.portrait.rect()))
+            painter.drawPixmap(self.portrait_target(), self.portrait, self.portrait_source)
 
 
 class ScenePage(QWidget):
@@ -188,9 +203,12 @@ def build_ui(w, input_class):
     w.dialogue_panel = dialogue
     dialogue.setObjectName('dialogue')
     dialogue.setMaximumHeight(124)
-    dialogue_layout = QVBoxLayout(dialogue)
-    dialogue_layout.setContentsMargins(18, 8, 18, 8)
+    panel_layout = QHBoxLayout(dialogue)
+    panel_layout.setContentsMargins(18, 8, 10, 8)
+    panel_layout.setSpacing(12)
+    dialogue_layout = QVBoxLayout()
     dialogue_layout.setSpacing(3)
+    panel_layout.addLayout(dialogue_layout, 1)
     w.dialogue_name = QLabel()
     w.dialogue_name.setObjectName('speaker')
     dialogue_layout.addWidget(w.dialogue_name)
@@ -200,20 +218,19 @@ def build_ui(w, input_class):
     w.transcript.setMaximumHeight(87)
     w.transcript.setOpenLinks(False)
     dialogue_layout.addWidget(w.transcript)
-    bottom = QGridLayout()
-    bottom.setHorizontalSpacing(12)
-    bottom.setVerticalSpacing(6)
-    bottom.setColumnStretch(0, 1)
-    bottom.addWidget(dialogue, 0, 0)
+    bottom = QVBoxLayout()
+    bottom.setSpacing(6)
+    bottom.addWidget(dialogue)
     w.input = input_class()
     w.input.setObjectName('messageInput')
-    w.input.setPlaceholderText('在这里输入中文…    Enter 发送 · Shift+Enter 换行')
+    w.input.setPlaceholderText('在这里输入消息…')
+    w.input.setToolTip('Enter 发送 · Shift+Enter 换行')
     w.input.setAcceptRichText(False)
     palette = w.input.palette()
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor('#96816c'))
     w.input.setPalette(palette)
     w.input.setFixedHeight(42)
-    bottom.addWidget(w.input, 1, 0)
+    bottom.addWidget(w.input)
     w.status = QLabel()
     w.status.setObjectName('status')
     w.status.setWordWrap(True)
@@ -225,7 +242,12 @@ def build_ui(w, input_class):
     shadow.setOffset(0, 1)
     shadow.setBlurRadius(5)
     w.status.setGraphicsEffect(shadow)
-    w.controls = QWidget()
+    divider = QFrame(dialogue)
+    divider.setObjectName('dialogueDivider')
+    divider.setFixedWidth(1)
+    divider.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+    panel_layout.addWidget(divider)
+    w.controls = QWidget(dialogue)
     w.controls.setObjectName('gameControls')
     controls = QGridLayout(w.controls)
     controls.setContentsMargins(0, 0, 0, 0)
@@ -239,7 +261,7 @@ def build_ui(w, input_class):
     for control, row, column in ((w.send, 0, 0), (w.stop, 0, 1), (w.cancel, 0, 2),
             (w.open_history, 1, 0), (w.open_settings, 1, 1), (w.exit_button, 1, 2)):
         controls.addWidget(control, row, column)
-    bottom.addWidget(w.controls, 0, 1, 2, 1, Qt.AlignmentFlag.AlignBottom)
+    panel_layout.addWidget(w.controls, 0, Qt.AlignmentFlag.AlignVCenter)
     main.addLayout(bottom)
     main.addWidget(w.status)
     w.setCentralWidget(root)

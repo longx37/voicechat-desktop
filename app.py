@@ -925,6 +925,7 @@ def apply_style(application):
         QLabel#brand { color:#fff0d9; font-size:11px; letter-spacing:2px; background:transparent; }
         QFrame#dialogue { background:rgba(255,248,233,205);
             border:1px solid rgba(181,151,114,130); border-radius:8px; }
+        QFrame#dialogueDivider { background:rgba(133,97,60,65); border:0; }
         QLabel#speaker { color:#85613c; font-size:16px; font-weight:600; background:transparent; }
         QTextBrowser#dialogueText { background:transparent; border:0; padding:0; }
         QTextEdit#messageInput { background:rgba(253,245,230,238); color:#594635;
