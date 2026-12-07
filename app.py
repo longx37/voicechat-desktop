@@ -925,7 +925,6 @@ def apply_style(application):
         QLabel#brand { color:#fff0d9; font-size:11px; letter-spacing:2px; background:transparent; }
         QFrame#dialogue { background:rgba(255,248,233,205);
             border:1px solid rgba(181,151,114,130); border-radius:8px; }
-        QFrame#dialogueDivider { background:rgba(133,97,60,65); border:0; }
         QLabel#speaker { color:#85613c; font-size:16px; font-weight:600; background:transparent; }
         QTextBrowser#dialogueText { background:transparent; border:0; padding:0; }
         QTextEdit#messageInput { background:rgba(253,245,230,238); color:#594635;
@@ -937,9 +936,9 @@ def apply_style(application):
         QToolButton { background:#202634; border:1px solid #3b3e4b; border-radius:12px; }
         QToolButton:hover { background:#363845; border-color:#aa9672; }
         QToolButton:disabled { background:#151b26; border-color:#262c38; }
-        QToolButton#gameControl { background:rgba(236,206,162,235); border:3px solid #68503e; border-radius:4px; }
-        QToolButton#gameControl:hover { background:#ffe6b7; border-color:#a67b4a; }
-        QToolButton#gameControl:disabled { background:rgba(184,170,145,145); border-color:rgba(104,80,62,130); }
+        QToolButton#gameControl { background:rgba(236,206,162,202); border:1px solid rgba(121,92,62,145); border-radius:4px; }
+        QToolButton#gameControl:hover { background:rgba(255,230,183,230); border-color:rgba(166,123,74,190); }
+        QToolButton#gameControl:disabled { background:rgba(184,170,145,120); border-color:rgba(121,92,62,90); }
         QPushButton { background:#30394b; border:1px solid #4b5365; border-radius:5px; padding:8px 10px; min-height:18px; }
         QPushButton:hover { background:#42485b; } QPushButton:disabled { color:#64748b; background:#202c40; }
         QCheckBox { spacing:6px; }
