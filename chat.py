@@ -165,7 +165,8 @@ async def stream_response(token, body, cancel, base_url=RESOURCE, protocol='resp
         await asyncio.gather(pending, return_exceptions=True)
 
 
-def reply(auth, character, history, model, cancel, reasoning_effort=None, service=None, memory=None):
+def reply(auth, character, history, model, cancel, reasoning_effort=None, service=None, memory=None,
+          extra_instructions=''):
     check_cancel(cancel)
     boundary = (memory or {}).get('context_after_id',0)
     if boundary:
@@ -173,6 +174,8 @@ def reply(auth, character, history, model, cancel, reasoning_effort=None, servic
     recent_history, timing = prepare_conversation(history)
     context = []
     system, context_info = build_context(character, history, memory, timing=timing)
+    if extra_instructions:
+        system += '\n' + extra_instructions
     # The local summary and cited facts bridge turns beyond this recent window.
     for row in recent_history[-30:]:
         content = row['text'] if row['role'] == 'user' else \

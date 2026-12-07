@@ -57,6 +57,6 @@ class RecordingLibrary:
             raise ValueError('请选择应用录音目录中的 WAV 文件。')
         path = path.resolve()
         matches = [row['id'] for row in self.history.recording_messages()
-                   if Path(row['audio']).resolve() == path]
+                   if row['id'] is not None and Path(row['audio']).resolve() == path]
         path.unlink(missing_ok=True)
-        self.history.detach_recordings(matches)
+        self.history.detach_recordings(matches, path)

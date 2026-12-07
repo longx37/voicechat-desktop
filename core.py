@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 from contextlib import closing, contextmanager
 from pathlib import Path
+from stories import SCHEMA as STORY_SCHEMA, Stories, text_field
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parent
@@ -107,6 +108,8 @@ class History:
                 db.execute('ALTER TABLE conversation_state ADD COLUMN context_after_id INTEGER NOT NULL DEFAULT 0')
             db.execute('''CREATE TABLE IF NOT EXISTS speech_job (
                 slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)''')
+            for name, columns in STORY_SCHEMA.items():
+                db.execute(f'CREATE TABLE IF NOT EXISTS {name} ({columns})')
 
     @contextmanager
     def connect(self):
@@ -124,7 +127,7 @@ class History:
                 'SELECT * FROM messages WHERE character=? ORDER BY id', (character,))]
 
     def add(self, character, role, text, translation='', audio=None, voice=None, model=None, context=None,
-            voice_tone='natural', awaiting_voice=False, speech_job=None):
+            voice_tone='natural', awaiting_voice=False, speech_job=None, story_update=None):
         with self.connect() as db:
             cursor = db.execute('''INSERT INTO messages
                 (character,role,text,translation,audio,voice,model,context_json,voice_tone,awaiting_voice)
@@ -136,6 +139,8 @@ class History:
             if speech_job:
                 speech_job['message_id'] = message_id
                 self._save_speech_job(db, speech_job)
+            if story_update:
+                Stories.record(db, **story_update)
             return message_id
 
     @staticmethod
@@ -154,7 +159,11 @@ class History:
 
     def finish_speech_job(self, job, *, completed=False, keep=False):
         with self.connect() as db:
-            if completed:
+            if 'letter_key' in job:
+                if completed:
+                    db.execute('UPDATE daily_letters SET audio=? WHERE scope=? AND day=?',
+                               (job['output'], *job['letter_key']))
+            elif completed:
                 db.execute('UPDATE messages SET audio=?, voice=?, awaiting_voice=0 WHERE id=?',
                            (job['output'], job['adapter'], job['message_id']))
             else:
@@ -164,12 +173,18 @@ class History:
 
     def recording_messages(self):
         with self.connect() as db:
-            return [dict(row) for row in db.execute(
-                'SELECT id,character,text,created,audio FROM messages WHERE audio IS NOT NULL ORDER BY id')]
+            return [dict(row) for row in db.execute('''
+                SELECT id,character,text,created,audio FROM messages WHERE audio IS NOT NULL
+                UNION ALL
+                SELECT NULL,substr(scope,1,instr(scope,':')-1),title,day,audio
+                FROM daily_letters WHERE audio IS NOT NULL
+                ORDER BY id
+            ''')]
 
-    def detach_recordings(self, message_ids):
+    def detach_recordings(self, message_ids, path):
         with self.connect() as db:
             db.executemany('UPDATE messages SET audio=NULL WHERE id=?', [(value,) for value in message_ids])
+            db.execute('UPDATE daily_letters SET audio=NULL WHERE audio=?', (str(path),))
 
     def export_backup(self, target):
         target = Path(target).resolve()
@@ -195,7 +210,7 @@ class History:
                 source.execute('PRAGMA trusted_schema=OFF')
                 schema = {name for name, kind in source.execute(
                     "SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'") if kind == 'table'}
-                tables = {'messages', 'character_memory', 'conversation_state', 'speech_job'}
+                tables = {'messages', 'character_memory', 'conversation_state', 'speech_job', *STORY_SCHEMA}
                 if not {'messages', 'character_memory', 'conversation_state'} <= schema <= tables:
                     raise ValueError('该文件不是可识别的聊天备份。')
                 if source.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') OR sql LIKE 'CREATE VIRTUAL TABLE%'").fetchone():
@@ -311,6 +326,14 @@ def parse_reply(text):
         reply['memory'] = result['memory']
     if 'voice_tone' in result:
         reply['voice_tone'] = normalize_voice_tone(result['voice_tone'])
+    if title := text_field(result.get('title'), 32):
+        reply['title'] = title
+    for key in ('bond', 'visual', 'event_memory', 'event_followup'):
+        if isinstance(result.get(key), dict):
+            reply[key] = result[key]
+    for key in ('event_closed', 'relationship_discussed'):
+        if result.get(key) is True:
+            reply[key] = True
     return reply
 
 

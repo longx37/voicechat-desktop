@@ -6,11 +6,12 @@ from PySide6.QtCore import QByteArray, QEvent, QRectF, Qt, QSize, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
-    QToolButton, QVBoxLayout, QWidget)
+    QTabWidget, QSlider, QProgressBar, QToolButton, QVBoxLayout, QWidget)
 
 from core import APP, ROLES
 from providers import SERVICES
 from persona import player_name
+from stories import STAGES, next_stage
 
 PATHS = {
     'settings': '<path d="m10 3-1 3-3-1-2 3 2 2v4l-2 2 2 3 3-1 1 3h4l1-3 3 1 2-3-2-2v-4l2-2-2-3-3 1-1-3Z"/><circle cx="12" cy="12" r="3"/>',
@@ -24,29 +25,45 @@ PATHS = {
     'back': '<path d="m14 5-7 7 7 7M7 12h14"/>',
     'check': '<path d="m5 12 4 4L20 5"/>',
     'exit': '<path d="M12 3v9M7 5a9 9 0 1 0 10 0"/>',
+    'letter': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
+    'bond': '<path d="M12 20 4 12C0 6 7 2 12 8c5-6 12-2 8 4Z"/>',
 }
 
 
 class Scene(QWidget):
     def __init__(self):
         super().__init__()
-        self.background = QPixmap(str(APP / 'assets/game-background.png'))
+        self.set_art(None,None)
+
+    def set_art(self, background, portrait):
+        if getattr(self, '_art_paths', None) == (background, portrait):
+            return
+        self._art_paths = (background, portrait)
+        self.background = QPixmap(str(background or APP / 'assets/game-background.png'))
+        self.portrait = QPixmap(str(portrait)) if portrait else QPixmap()
+        self.update()
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self.background.isNull() or not self.height():
+        if not self.height():
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         width, height = self.background.width(), self.background.height()
         ratio = self.width() / self.height()
-        if width / height > ratio:
-            cropped_width = height * ratio
-            source = QRectF((width-cropped_width)/2, 0, cropped_width, height)
-        else:
-            cropped_height = width / ratio
-            source = QRectF(0, (height-cropped_height)/2, width, cropped_height)
-        painter.drawPixmap(QRectF(self.rect()), self.background, source)
+        if width and height:
+            if width / height > ratio:
+                cropped_width = height * ratio
+                source = QRectF((width-cropped_width)/2, 0, cropped_width, height)
+            else:
+                cropped_height = width / ratio
+                source = QRectF(0, (height-cropped_height)/2, width, cropped_height)
+            painter.drawPixmap(QRectF(self.rect()), self.background, source)
+        if not self.portrait.isNull():
+            height = self.height() * .94
+            width = height * self.portrait.width() / self.portrait.height()
+            target = QRectF((self.width()-width)/2, self.height()*.10, width, height)
+            painter.drawPixmap(target, self.portrait, QRectF(self.portrait.rect()))
 
 
 class ScenePage(QWidget):
@@ -69,7 +86,8 @@ class ScenePage(QWidget):
         return super().eventFilter(watched, event)
 
     def show_page(self):
-        for page in (self.owner.settings_page, self.owner.history_page, self.owner.recordings_page):
+        for page in (self.owner.settings_page, self.owner.history_page, self.owner.recordings_page,
+                     self.owner.letter_page, self.owner.bond_page):
             page.hide()
         self.owner.play_view.hide()
         self.setGeometry(self.parentWidget().rect())
@@ -151,12 +169,18 @@ def build_ui(w, input_class):
     w.scene_role = QLabel()
     w.scene_role.setObjectName('sceneRole')
     header.addWidget(w.scene_role)
+    letter = button('letter','今日来信')
+    letter.clicked.connect(lambda: show_letter(w))
+    header.addWidget(letter)
+    bond = button('bond','关系手账')
+    bond.clicked.connect(lambda: show_bond(w))
+    header.addWidget(bond)
     main.addLayout(header)
-    # Background comes from the game's resource copy; no character art yet.
     scene = QWidget()
     scene.setObjectName('emptyScene')
     main.addWidget(scene, 1)
     dialogue = QFrame()
+    w.dialogue_panel = dialogue
     dialogue.setObjectName('dialogue')
     dialogue_layout = QVBoxLayout(dialogue)
     dialogue_layout.setContentsMargins(24, 16, 24, 14)
@@ -216,6 +240,7 @@ def build_ui(w, input_class):
     build_settings(w)
     build_history(w)
     build_recordings(w)
+    build_stories(w)
     w.roles.currentIndexChanged.connect(w.change_role)
     w.voice_picker.currentIndexChanged.connect(w.save_settings)
     w.memory_notes.textChanged.connect(w.save_memory_notes)
@@ -317,33 +342,145 @@ def render_recordings(w):
         w.recording_status.setText('暂无保存的录音。')
     else:
         w.recording_status.clear()
+
+
+def build_stories(w):
+    w.letter_page = ScenePage(w)
+    layout, _ = page_layout(w.letter_page, '今日来信', '')
+    w.letter_title = QLabel()
+    w.letter_title.setObjectName('pageRole')
+    w.letter_body = QLabel()
+    w.letter_status = QLabel()
+    for label in (w.letter_title,w.letter_body,w.letter_status):
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+    layout.addStretch()
+    controls = QHBoxLayout()
+    w.generate_letter = QPushButton('生成今日来信')
+    w.generate_letter.clicked.connect(lambda: w.request_letter())
+    w.play_letter = QPushButton('打开来信')
+    w.play_letter.clicked.connect(w.open_or_play_letter)
+    w.talk_letter = QPushButton('聊聊这封信')
+    w.talk_letter.clicked.connect(lambda: w.choose_story_topic('letter'))
+    for button_widget in (w.generate_letter,w.play_letter,w.talk_letter):
+        controls.addWidget(button_widget)
+    layout.addLayout(controls)
+    page_footer(w.letter_page,layout)
+
+    w.bond_page = ScenePage(w)
+    layout, _ = page_layout(w.bond_page,'关系手账','')
+    w.bond_label = QLabel()
+    w.bond_label.setObjectName('pageRole')
+    layout.addWidget(w.bond_label)
+    w.bond_score = QProgressBar()
+    w.bond_score.setRange(0,1000)
+    layout.addWidget(w.bond_score)
+    w.bond_growth = QCheckBox('随对话更新好感度')
+    w.bond_growth.toggled.connect(lambda value: w.adjust_bond('growth',value))
+    layout.addWidget(w.bond_growth)
+    layout.addWidget(QLabel('共同经历'))
+    w.shared_stories = QListWidget()
+    layout.addWidget(w.shared_stories,1)
+    controls = QHBoxLayout()
+    w.bond_talk = QPushButton('聊聊现在的关系')
+    w.bond_talk.clicked.connect(lambda: w.choose_story_topic('bond'))
+    w.bond_confirm = QPushButton('确认下一阶段')
+    w.bond_confirm.clicked.connect(w.advance_bond)
+    w.bond_defer = QPushButton('暂缓')
+    w.bond_defer.clicked.connect(lambda: w.adjust_bond('deferred',not w.stories.state(w.story_scope())['deferred']))
+    for button_widget in (w.bond_talk,w.bond_confirm,w.bond_defer):
+        controls.addWidget(button_widget)
+    layout.addLayout(controls)
+    page_footer(w.bond_page,layout)
+
+
+def show_letter(w):
+    render_letter(w)
+    w.letter_page.show_page()
+
+
+def render_letter(w):
+    letter = w.today_letter()
+    opened = bool(letter and letter['opened'])
+    w.generate_letter.setVisible(not letter)
+    w.generate_letter.setEnabled(not w.busy)
+    w.play_letter.setVisible(bool(letter))
+    w.play_letter.setEnabled(not w.busy)
+    w.talk_letter.setVisible(opened)
+    w.talk_letter.setEnabled(not w.busy)
+    w.letter_title.setText(letter['title'] if opened else '有一封未读来信' if letter else '')
+    w.letter_body.setText(letter['ja'] + '\n\n' + letter['zh'] if opened else '')
+    w.play_letter.setText('播放来信语音' if opened and letter['audio'] and Path(letter['audio']).is_file()
+                          else '生成来信语音' if opened else '打开来信')
+    busy = w.letter_request or (w.speech_job and 'letter_key' in w.speech_job)
+    w.letter_status.setText(w.status.text() if busy or not letter else '')
+
+
+def show_bond(w):
+    render_bond(w)
+    w.bond_page.show_page()
+
+
+def render_bond(w):
+    scope = w.story_scope()
+    state = w.stories.state(scope)
+    candidate = next_stage(state)
+    offered = candidate if not state['deferred'] else None
+    w.bond_label.setText(f"{ROLES[w.character]['name']} · {STAGES[state['stage']]}")
+    w.bond_score.setValue(state['score'])
+    w.bond_score.setFormat(f"{state['score']} / 1000")
+    w.bond_growth.blockSignals(True)
+    w.bond_growth.setChecked(bool(state['growth']))
+    w.bond_growth.blockSignals(False)
+    w.bond_growth.setEnabled(not w.busy)
+    w.bond_talk.setVisible(offered is not None)
+    w.bond_talk.setEnabled(not w.busy)
+    w.bond_confirm.setVisible(offered is not None and bool(state['discussed']))
+    w.bond_confirm.setText(f'确认进入「{STAGES[offered]}」' if offered is not None else '确认下一阶段')
+    w.bond_confirm.setEnabled(not w.busy)
+    w.bond_defer.setVisible(candidate is not None)
+    w.bond_defer.setText('重新考虑' if state['deferred'] else '暂缓')
+    w.bond_defer.setEnabled(not w.busy)
+    w.shared_stories.clear()
+    for story in w.stories.shared(scope):
+        w.shared_stories.addItem(f"{story['day']}  {story['title']}")
+
+
 def build_settings(w):
     w.settings_page = ScenePage(w)
     w.settings_page.setObjectName('settingsOverlay')
     layout, heading = page_layout(w.settings_page, 'Settings', '角色 · 声音 · AI 服务')
-    scroll = QScrollArea()
-    scroll.setObjectName('settingsScroll')
-    scroll.setWidgetResizable(True)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    scroll.viewport().setAutoFillBackground(False)
-    container = QWidget()
-    container.setObjectName('settingsContent')
-    content_layout = QVBoxLayout(container)
-    content_layout.setContentsMargins(0, 0, 0, 0)
-    body = QWidget()
-    body.setMaximumWidth(880)
-    content_layout.addWidget(body, 0, Qt.AlignmentFlag.AlignHCenter)
-    body.setMinimumWidth(620)
-    body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-    content = QVBoxLayout(body)
-    content.setSpacing(14)
-    form = QFormLayout()
-    form.setSpacing(12)
+    tabs = QTabWidget()
+    layout.addWidget(tabs, 1)
+
+    def settings_tab(title):
+        scroll = QScrollArea()
+        scroll.setObjectName('settingsScroll')
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setAutoFillBackground(False)
+        panel = QWidget()
+        panel.setObjectName('settingsContent')
+        content = QVBoxLayout(panel)
+        content.setSpacing(14)
+        form = QFormLayout()
+        form.setSpacing(12)
+        content.addLayout(form)
+        scroll.setWidget(panel)
+        tabs.addTab(scroll,title)
+        return content, form
+
+    api_content, api = settings_tab('AI 服务')
+    role_content, role = settings_tab('角色与记忆')
+    voice_content, voice_form = settings_tab('语音')
+    display_content, display = settings_tab('显示')
+    data_content, data = settings_tab('数据与来信')
     w.roles = QComboBox()
-    for key, role in ROLES.items():
-        w.roles.addItem(role['name'], key)
+    for key, profile in ROLES.items():
+        w.roles.addItem(profile['name'], key)
     w.roles.setCurrentIndex(max(0, w.roles.findData(w.settings.get('role'))))
-    form.addRow('角色', w.roles)
+    role.addRow('角色', w.roles)
     w.voice_picker = QComboBox()
     w.voice_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     voice_panel = QWidget()
@@ -353,12 +490,12 @@ def build_settings(w):
     w.voice_refresh.setToolTip('重新查找已配置角色的训练版本，保留当前选择。')
     voice_row.addWidget(w.voice_picker, 1)
     voice_row.addWidget(w.voice_refresh)
-    form.addRow('声音模型', voice_panel)
+    voice_form.addRow('声音模型', voice_panel)
     w.provider = QComboBox()
     for key, service in SERVICES.items():
         w.provider.addItem(service['name'], key)
     w.provider.setCurrentIndex(max(0, w.provider.findData(w.settings.get('provider', 'chatgpt'))))
-    form.addRow('AI 服务', w.provider)
+    api.addRow('AI 服务', w.provider)
     w.account_panel = QWidget()
     account_row = QHBoxLayout(w.account_panel)
     account_row.setContentsMargins(0, 0, 0, 0)
@@ -368,7 +505,7 @@ def build_settings(w):
     account_row.addWidget(w.accounts, 1)
     account_row.addWidget(w.login)
     account_row.addWidget(w.logout)
-    form.addRow(w.account_panel)
+    api.addRow(w.account_panel)
     w.api_panel = QWidget()
     api_form = QFormLayout(w.api_panel)
     api_form.setContentsMargins(0, 0, 0, 0)
@@ -382,7 +519,7 @@ def build_settings(w):
     api_form.addRow('Base URL', w.base_url)
     api_form.addRow('API Key', w.api_key)
     api_form.addRow(w.save_api)
-    form.addRow(w.api_panel)
+    api.addRow(w.api_panel)
     model_panel = QWidget()
     model_row = QHBoxLayout(model_panel)
     model_row.setContentsMargins(0, 0, 0, 0)
@@ -392,28 +529,28 @@ def build_settings(w):
     w.refresh = QPushButton('读取模型 / 测试连接')
     model_row.addWidget(w.models, 1)
     model_row.addWidget(w.refresh)
-    form.addRow('聊天模型', model_panel)
+    api.addRow('聊天模型', model_panel)
     w.reasoning = QComboBox()
     w.reasoning.addItem('自动（模型默认）', None)
-    form.addRow('推理设置', w.reasoning)
+    api.addRow('推理设置', w.reasoning)
     w.fullscreen = QCheckBox('全屏显示（F11 切换）')
     w.fullscreen.setChecked(w.settings.get('fullscreen', False))
-    form.addRow('显示', w.fullscreen)
+    display.addRow('显示', w.fullscreen)
     w.autoplay = QCheckBox('回复后自动播放语音')
     w.autoplay.setChecked(w.settings.get('autoplay', True))
-    form.addRow(w.autoplay)
+    voice_form.addRow(w.autoplay)
     w.persona_info = QLabel()
     w.persona_info.setWordWrap(True)
-    form.addRow('角色资料', w.persona_info)
+    role.addRow('角色资料', w.persona_info)
     w.memory_notes = QTextEdit()
     w.memory_notes.setMaximumHeight(85)
     w.memory_notes.setPlaceholderText('填写希望角色长期记住的事情（最多2000字）；仅当前角色使用。')
-    form.addRow('手动记忆', w.memory_notes)
+    role.addRow('手动记忆', w.memory_notes)
     w.memory_info = QTextBrowser()
     w.memory_info.setMaximumHeight(135)
-    form.addRow('自动记忆', w.memory_info)
+    role.addRow('自动记忆', w.memory_info)
     w.reset_memory = QPushButton('清除当前角色的自动记忆')
-    form.addRow(w.reset_memory)
+    role.addRow(w.reset_memory)
     backup_controls = QHBoxLayout()
     export_backup = QPushButton('备份聊天')
     export_backup.clicked.connect(w.export_chat_backup)
@@ -421,17 +558,57 @@ def build_settings(w):
     restore_backup = QPushButton('从备份恢复')
     restore_backup.clicked.connect(w.restore_chat_backup)
     backup_controls.addWidget(restore_backup)
-    form.addRow('本地聊天', backup_controls)
-    content.addLayout(form)
+    data.addRow('本地聊天', backup_controls)
     w.service_note = QLabel()
     w.service_note.setWordWrap(True)
-    content.addWidget(w.service_note)
+    api_content.addWidget(w.service_note)
     usage = QPushButton('ChatGPT 用量与授权')
     usage.clicked.connect(lambda: QDesktopServices.openUrl(QUrl('https://chatgpt.com/settings/usage')))
-    content.addWidget(usage)
-    content_layout.addStretch()
-    scroll.setWidget(container)
-    layout.addWidget(scroll, 1)
+    api_content.addWidget(usage)
+
+    w.portrait_enabled = QCheckBox('显示立绘')
+    w.portrait_enabled.setChecked(w.settings.get('portrait',True))
+    display.addRow(w.portrait_enabled)
+    w.backgrounds = QComboBox()
+    w.backgrounds.addItem('自动选择背景',None)
+    saved_background = w.settings.get('background')
+    for index, path in enumerate(w.appearance.backgrounds, 1):
+        w.backgrounds.addItem(f'背景 {index}',str(path))
+    w.backgrounds.setCurrentIndex(max(0,w.backgrounds.findData(saved_background)))
+    display.addRow('背景',w.backgrounds)
+    w.outfits = QComboBox()
+    display.addRow('服装',w.outfits)
+    w.opacity_controls = {}
+    for key, title, default in (('dialogue','对话框不透明度',94),('input','输入框不透明度',100),('history','历史背景不透明度',82)):
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(0,100)
+        slider.setValue(w.settings.get('opacity',{}).get(key,default))
+        row = QHBoxLayout()
+        row.addWidget(slider,1)
+        percent = QLabel(f'{slider.value()}%')
+        row.addWidget(percent)
+        slider.valueChanged.connect(lambda value, label=percent: label.setText(f'{value}%'))
+        slider.valueChanged.connect(w.save_opacity)
+        w.opacity_controls[key] = slider
+        display.addRow(title,row)
+    w.backgrounds.currentIndexChanged.connect(w.save_appearance)
+    w.outfits.currentIndexChanged.connect(w.save_appearance)
+    w.portrait_enabled.toggled.connect(w.save_appearance)
+
+    automatic = QCheckBox('自动领取每日来信')
+    automatic.setChecked(w.settings.get('auto_letter',False))
+    automatic.toggled.connect(w.set_auto_letter)
+    data.addRow(automatic)
+    w.birthday = QLineEdit(w.settings.get('birthday',''))
+    w.birthday.setPlaceholderText('07-16')
+    birthday_row = QHBoxLayout()
+    birthday_row.addWidget(w.birthday,1)
+    save_birthday = QPushButton('保存生日')
+    save_birthday.clicked.connect(w.save_birthday)
+    birthday_row.addWidget(save_birthday)
+    data.addRow('生日（月-日）',birthday_row)
+    for content in (api_content,role_content,voice_content,display_content,data_content):
+        content.addStretch()
     w.settings_status = QLabel()
     w.settings_status.setWordWrap(True)
     w.settings_status.setTextFormat(Qt.TextFormat.PlainText)

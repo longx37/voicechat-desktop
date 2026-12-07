@@ -1,5 +1,6 @@
 import html
 import json
+from datetime import date
 from pathlib import Path
 import sqlite3
 import sys
@@ -18,6 +19,8 @@ from providers import SERVICES, ServiceStore, model_info
 from core import APP, DATA, ROLES, History, atomic_json, default_voice, load_settings, speech_runtime, voice_catalog, voice_reference
 from persona import player_name, PACKS, stage_policy
 from recordings import RecordingLibrary, duration
+from appearance import Appearance
+from stories import Stories, STAGES, next_stage
 
 
 class Task(QThread):
@@ -62,6 +65,12 @@ class Window(QMainWindow):
         if not pending_voice:
             self.history.release_pending_voice()
         self.recordings = RecordingLibrary(DATA / 'audio', self.history)
+        self.stories = Stories(self.history)
+        self.appearance = Appearance(APP / 'assets', DATA / 'scene-catalog.json')
+        self.story_topic = None
+        self.letter_attempts = set()
+        self.letter_request = None
+        self.reply_story = None
         self.auth = Auth()
         self.services = ServiceStore(DATA)
         self.voices = voice_catalog()
@@ -94,6 +103,11 @@ class Window(QMainWindow):
         self.restoring_settings = False
         if pending_voice:
             QTimer.singleShot(0, self.resume_saved_speech)
+        self.letter_timer = QTimer(self)
+        self.letter_timer.timeout.connect(self.check_daily_letter)
+        self.letter_timer.start(60_000)
+        if self.settings.get('auto_letter'):
+            QTimer.singleShot(0, self.check_daily_letter)
 
     def build_ui(self):
         from ui import build_ui
@@ -197,13 +211,20 @@ class Window(QMainWindow):
             from ui import render_history
             render_history(self)
         self.refresh_recordings()
+        if self.letter_page.isVisible():
+            self.refresh_letter()
+        if self.bond_page.isVisible():
+            from ui import render_bond
+            render_bond(self)
 
     def change_role(self, *_):
         self.player.stop()
+        self.story_topic = None
         chosen = self.settings.get('voices', {}).get(self.character)
         self.populate_voices(chosen)
         self.render_history()
         self.refresh_memory_view()
+        self.refresh_appearance_controls()
         self.scene_role.setText(ROLES[self.character]['name'] + ' · ' + SERVICES[self.provider.currentData()]['name'])
         self.save_settings()
 
@@ -285,7 +306,7 @@ class Window(QMainWindow):
                  if message['voice'] else self.selected_voice())
         if voice:
             job = self.history.pending_speech_job()
-            if job and job['message_id'] != message['id']:
+            if job and job.get('message_id') != message['id']:
                 self.set_status('请先在录音管理中恢复或放弃上一条语音任务。')
                 return
             if job:
@@ -398,6 +419,9 @@ class Window(QMainWindow):
             return
         if task.error or task.cancel.is_set():
             self.set_status(task.error or '已取消。')
+            if task.kind == 'letter':
+                self.letter_request = None
+                self.refresh_letter()
         elif task.kind == 'login':
             self.refresh_accounts()
             self.set_status('登录完成，正在读取可用模型…')
@@ -426,19 +450,37 @@ class Window(QMainWindow):
             self.refresh_accounts()
             self.models.clear()
             self.set_status(task.result)
+        elif task.kind == 'letter':
+            scope, day = self.letter_request
+            self.letter_request = None
+            try:
+                episode, result = task.result
+                self.stories.save_letter(scope, day, result, episode)
+                self.set_status('今日来信已送达。')
+            except (ValueError, sqlite3.Error) as error:
+                self.set_status(f'来信未保存。{error}')
+            self.refresh_letter()
         elif task.kind == 'reply':
             result = task.result
             voice = self.selected_voice()
             tone = result.get('voice_tone', 'natural')
             await_voice = bool(voice and self.autoplay.isChecked())
             job = self.speech_request(result['ja'], voice, tone, autoplay=True, awaiting_reply=True) if await_voice else None
+            story = self.reply_story
+            self.reply_story = None
             self.history.add(self.character, 'assistant', result['ja'], result['zh'],
                                           voice=voice['adapter'] if voice else None, model=result['model'],
                                           context=result.get('context'), voice_tone=tone, awaiting_voice=await_voice,
-                                          speech_job=job)
+                                          speech_job=job, story_update={**story, 'result': result} if story else None)
+            if story:
+                self.appearance.apply(self.character, story['turn']['text'], result)
+                self.refresh_appearance()
             self.history.update_memory(self.character,result.get('memory'),self.history.messages(self.character)[-31:])
             self.refresh_memory_view()
             self.render_history()
+            if self.bond_page.isVisible():
+                from ui import render_bond
+                render_bond(self)
             if job:
                 self.start_speech(job)
             else:
@@ -476,7 +518,116 @@ class Window(QMainWindow):
         rows = self.history.messages(character)
         self.set_status('等待回复…')
         memory = self.history.memory(character)
-        self.run_task(lambda c, s: chat.reply(self.auth, character, rows, model, c, effort, service, memory), 'reply')
+        day = date.today()
+        scope = self.story_scope()
+        letter = self.today_letter() if self.story_topic == (scope, day.isoformat(), 'letter') else None
+        relationship = self.story_topic == (scope, day.isoformat(), 'bond')
+        earlier = [row for row in rows[:-1] if row['id'] > memory.get('context_after_id',0)][-30:]
+        self.reply_story = {'scope': scope, 'day': day, 'turn': rows[-1], 'earlier': earlier,
+                            'letter': letter, 'relationship': relationship}
+        extra = self.stories.context(scope, letter, relationship) + '\n' + self.appearance.context(character)
+        self.run_task(lambda c, s: chat.reply(self.auth, character, rows, model, c, effort, service, memory,
+                                              extra_instructions=extra), 'reply')
+
+    def story_scope(self):
+        return f"{self.character}:{stage_policy(self.character).get('id', 'default')}"
+
+    def today_letter(self):
+        return self.stories.letter(self.story_scope(), date.today().isoformat())
+
+    def check_daily_letter(self):
+        if self.settings.get('auto_letter') and not self.closing:
+            self.request_letter(automatic=True)
+
+    def request_letter(self, *, automatic=False):
+        if self.busy or self.today_letter():
+            self.refresh_letter()
+            return
+        service = self.service_config()
+        model = self.selected_model()
+        if not model or (service is not None and not service.get('api_key')) or (service is None and not self.auth.account()):
+            if not automatic:
+                self.letter_status.setText('请先设置可用的聊天模型和授权。')
+            return
+        day = date.today()
+        scope = self.story_scope()
+        key = (scope, day, self.provider.currentData(), model)
+        if automatic and key in self.letter_attempts:
+            return
+        self.letter_attempts.add(key)
+        self.letter_request = (scope, day.isoformat())
+        history = [{'role':'user','text':'请写今天的来信。','translation':''}]
+        character = self.character
+        effort = self.reasoning.currentData()
+        birthday = self.settings.get('birthday','')
+
+        def generate(cancel, report):
+            prompt, episode = self.stories.letter_prompt(scope, day, birthday)
+            prompt += f"\n当前应用关系阶段：{STAGES[self.stories.state(scope)['stage']]}。"
+            reply = chat.reply(self.auth, character, history, model, cancel, effort, service,
+                               extra_instructions=prompt)
+            return episode, reply
+
+        self.run_task(generate, 'letter')
+        self.refresh_letter()
+
+    def refresh_letter(self):
+        from ui import render_letter
+        render_letter(self)
+
+    def open_or_play_letter(self):
+        letter = self.today_letter()
+        if self.busy or not letter:
+            return
+        scope = self.story_scope()
+        pending = self.history.pending_speech_job()
+        if pending:
+            if pending.get('letter_key') == [scope, letter['day']]:
+                self.resume_saved_speech()
+            else:
+                self.letter_status.setText('请先在录音管理中处理上一条任务。')
+            return
+        if letter['audio'] and Path(letter['audio']).is_file():
+            self.play(letter['audio'])
+        elif voice := self.selected_voice():
+            job = self.speech_request(letter['ja'], voice, 'natural', autoplay=True)
+            job['letter_key'] = [scope, letter['day']]
+            self.stories.open_letter(scope, letter['day'], job)
+            self.start_speech(job)
+        else:
+            self.stories.open_letter(scope, letter['day'])
+        self.refresh_letter()
+
+    def choose_story_topic(self, kind):
+        self.story_topic = (self.story_scope(), date.today().isoformat(), kind)
+        page = self.letter_page if kind == 'letter' else self.bond_page
+        page.close_page()
+        self.set_status('现在可以聊今日来信。' if kind == 'letter' else '现在可以聊你们的相处关系。')
+
+    def advance_bond(self):
+        if not self.busy and self.stories.advance(self.story_scope()):
+            self.story_topic = None
+            self.set_status('关系阶段已更新。')
+        from ui import render_bond
+        render_bond(self)
+
+    def adjust_bond(self, key, value):
+        if not self.busy:
+            self.stories.preference(self.story_scope(), key, value)
+            from ui import render_bond
+            render_bond(self)
+
+    def save_birthday(self):
+        value = self.birthday.text().strip()
+        try:
+            if value:
+                value = date.fromisoformat('2000-' + value).strftime('%m-%d')
+        except ValueError:
+            self.set_status('请输入月-日，例如 07-16。')
+            return
+        self.settings['birthday'] = value
+        self.save_settings()
+        self.set_status('生日设置已保存。' if value else '生日设置已清除。')
 
     def speech_request(self, text, voice, tone, *, autoplay=False, awaiting_reply=False):
         request_id = uuid.uuid4().hex
@@ -501,6 +652,8 @@ class Window(QMainWindow):
         self.set_busy(True)
         self.set_status('等待回复…' if job['awaiting_reply'] else '正在生成语音…')
         self.settings_status.setText('正在准备语音…')
+        if 'letter_key' in job:
+            self.refresh_letter()
         try:
             output = Path(job['output'])
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -575,6 +728,8 @@ class Window(QMainWindow):
             if isinstance(elapsed, (float, int)):
                 detail += f' · 合成耗时 {elapsed:.1f} 秒'
             self.settings_status.setText(f'语音已生成 · {detail}')
+            if 'letter_key' in job:
+                self.refresh_letter()
             if job['autoplay']:
                 self.play(job['output'])
 
@@ -588,6 +743,52 @@ class Window(QMainWindow):
                 status = '暂时无法更新录音状态。重新打开应用后可恢复任务。'
         self.set_busy(False)
         self.set_status(status)
+        if job and 'letter_key' in job:
+            self.refresh_letter()
+
+    def refresh_appearance_controls(self):
+        outfits = self.appearance.options(self.character)
+        self.outfits.blockSignals(True)
+        self.outfits.clear()
+        self.outfits.addItem('按场景自动选择', '')
+        for key, label in outfits.items():
+            self.outfits.addItem(label, key)
+        choice = self.settings.get('outfits',{}).get(self.character,'')
+        self.outfits.setCurrentIndex(max(0,self.outfits.findData(choice)))
+        self.outfits.setEnabled(bool(outfits))
+        self.outfits.blockSignals(False)
+        self.refresh_appearance()
+
+    def save_appearance(self, *_):
+        self.settings['portrait'] = self.portrait_enabled.isChecked()
+        self.settings['background'] = self.backgrounds.currentData()
+        self.settings.setdefault('outfits',{})[self.character] = self.outfits.currentData()
+        self.appearance.visual.pop(self.character,None)
+        self.save_settings()
+        self.refresh_appearance()
+
+    def refresh_appearance(self):
+        background = self.backgrounds.currentData() or self.appearance.background
+        portrait = self.appearance.portrait(self.character, self.outfits.currentData()) if self.portrait_enabled.isChecked() else None
+        self.centralWidget().set_art(background, portrait)
+        for key, widget, rgb in (
+            ('dialogue', self.dialogue_panel, '255,248,233'),
+            ('input', self.input, '255,249,237'),
+            ('history', self.history_page, '25,21,21'),
+        ):
+            value = self.opacity_controls[key].value()
+            widget.setStyleSheet(f'#{widget.objectName()} {{ background: rgba({rgb},{round(value * 2.55)}); }}')
+
+    def save_opacity(self, *_):
+        self.settings['opacity'] = {key: slider.value() for key, slider in self.opacity_controls.items()}
+        self.save_settings()
+        self.refresh_appearance()
+
+    def set_auto_letter(self, enabled):
+        self.settings['auto_letter'] = enabled
+        self.save_settings()
+        if enabled:
+            self.check_daily_letter()
 
     def speech_exit(self, *_):
         if self.speech_job:
@@ -754,6 +955,16 @@ def apply_style(application):
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }
         QWidget#settingsOverlay { background:rgba(252,243,225,225); }
         QWidget#settingsOverlay QWidget { color:#66513f; }
+        QWidget#settingsOverlay QTabWidget::pane { border:1px solid #bca685; background:#faf2e4; }
+        QWidget#settingsOverlay QTabBar::tab {
+            background:#ede1cd; border:1px solid #bca685; padding:8px 14px; margin-right:3px;
+        }
+        QWidget#settingsOverlay QTabBar::tab:selected { background:#faf2e4; border-bottom-color:#faf2e4; }
+        QWidget#settingsOverlay QSlider::groove:horizontal { height:4px; background:#ded0b8; }
+        QWidget#settingsOverlay QSlider::sub-page:horizontal { background:#a77f50; }
+        QWidget#settingsOverlay QSlider::handle:horizontal {
+            width:14px; margin:-5px 0; background:#fff7e9; border:1px solid #a77f50; border-radius:4px;
+        }
         QWidget#settingsOverlay QLabel#pageTitle { color:#85613c; }
         QWidget#settingsOverlay QLabel#pageSubtitle { color:#927a60; }
         QWidget#settingsOverlay QComboBox, QWidget#settingsOverlay QLineEdit,
