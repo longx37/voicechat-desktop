@@ -50,6 +50,10 @@ class SpeechDeliveryTest(unittest.TestCase):
                     original_job = dict(window.speech_job)
                     self.assertEqual(json.loads(write.call_args.args[0])['reference'], str(reference))
                     self.assertEqual(window.status.text(), '等待回复…')
+                    window.handle_speech_event({'type': 'progress', 'request_id': original_job['request_id'],
+                                                'step': 12, 'total': 40})
+                    self.assertIn('12 / 40', window.settings_status.text())
+                    self.assertEqual(window.status.text(), '等待回复…')
                     self.assertIn('今天有好消息', window.transcript.toPlainText())
                     self.assertEqual(len(window.visible_messages()), 1)
                     window.handle_speech_event({'type': 'error', 'request_id': 'older', 'message': '迟到'})
@@ -177,3 +181,33 @@ class SpeechDeliveryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 library.delete(outside)
             self.assertTrue(outside.exists())
+
+    def test_startup_keeps_saved_role_voice_and_subscription_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            roles = {'first': {'name': '角色甲'}, 'saved': {'name': '角色乙'}}
+            voices = [{'role': 'first', 'name': '声音甲', 'adapter': 'other'},
+                      {'role': 'saved', 'name': '声音乙', 'adapter': 'saved-adapter'}]
+            config = {'role': 'saved', 'provider': 'chatgpt', 'chat_model': 'saved-model',
+                      'voices': {'saved': 'saved-adapter'},
+                      'reasoning_efforts': {'saved-model': 'high'}}
+            core.atomic_json(data / 'settings.json', config)
+            with patch('core.DATA', data), patch('app.DATA', data), patch('auth.DATA', data), \
+                 patch.dict(core.ROLES, roles, clear=True), patch('app.voice_catalog', return_value=voices):
+                window = app.Window()
+                try:
+                    self.assertEqual(window.character, 'saved')
+                    self.assertEqual(window.voice_picker.count(), 1)
+                    self.assertEqual(window.selected_voice()['adapter'], 'saved-adapter')
+                    self.assertEqual(window.selected_model(), 'saved-model')
+                    window.models.blockSignals(True)
+                    window.models.clear()
+                    window.models.addItem('Model returned by refresh', 'different-model')
+                    window.restore_model_selection('saved-model')
+                    window.models.blockSignals(False)
+                    self.assertEqual(window.selected_model(), 'saved-model')
+                finally:
+                    window.close()
+                saved = core.load_settings()
+                self.assertEqual(saved['reasoning_efforts']['saved-model'], 'high')
+                self.assertEqual(saved['chat_model'], 'saved-model')

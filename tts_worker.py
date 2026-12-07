@@ -21,6 +21,35 @@ def emit(kind, **fields):
 
 
 @contextlib.contextmanager
+def sampling_progress(model, request_id, total):
+    forward = getattr(model, 'forward_with_encoded_conditions', None)
+    if not callable(forward):
+        yield
+        return
+
+    step = 0
+
+    def forward_with_progress(*args, **kwargs):
+        nonlocal step
+        result = forward(*args, **kwargs)
+        # The independent RF sampler makes one batched denoiser call per step.
+        step += 1
+        if step <= total:
+            emit('progress', request_id=request_id, step=step, total=total)
+        return result
+
+    had_override = 'forward_with_encoded_conditions' in vars(model)
+    model.forward_with_encoded_conditions = forward_with_progress
+    try:
+        yield
+    finally:
+        if had_override:
+            model.forward_with_encoded_conditions = forward
+        else:
+            del model.forward_with_encoded_conditions
+
+
+@contextlib.contextmanager
 def recording_slot(directory):
     directory.mkdir(parents=True, exist_ok=True)
     # A worker orphaned by an application crash may still finish its recording.
@@ -100,9 +129,11 @@ def main():
                             model_device='cuda', model_precision='bf16', codec_device='cpu'))
                     emit('status', request_id=request_id, message='正在生成角色语音…')
                     inference_start = time.perf_counter()
-                    result = runtime.synthesize(SamplingRequest(text=spoken,
-                        ref_wav=job['reference'], lora_adapter=job['adapter'], num_steps=40, seed=42),
-                        log_fn=lambda _: None)
+                    steps = 40
+                    request = SamplingRequest(text=spoken, ref_wav=job['reference'],
+                        lora_adapter=job['adapter'], num_steps=steps, seed=42, cfg_guidance_mode='independent')
+                    with sampling_progress(runtime.model, request_id, steps):
+                        result = runtime.synthesize(request, log_fn=lambda _: None)
                     if request_id:
                         staging = work / output.name
                         try:

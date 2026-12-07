@@ -56,6 +56,7 @@ class Window(QMainWindow):
         self.setWindowTitle('VoiceChat · 角色语音聊天')
         self.resize(1280, 720)
         self.settings = load_settings()
+        self.restoring_settings = True
         self.history = History()
         pending_voice = self.history.pending_speech_job()
         if not pending_voice:
@@ -90,6 +91,7 @@ class Window(QMainWindow):
         self.refresh_accounts()
         self.change_role()
         self.change_provider()
+        self.restoring_settings = False
         if pending_voice:
             QTimer.singleShot(0, self.resume_saved_speech)
 
@@ -116,11 +118,13 @@ class Window(QMainWindow):
         return None if provider == 'chatgpt' else self.services.get(provider)
 
     def save_settings(self, *_):
+        if self.restoring_settings:
+            return
         voice = self.voice_picker.currentData()
         self.settings['role'] = self.character
         self.settings['autoplay'] = self.autoplay.isChecked()
         self.settings['fullscreen'] = self.fullscreen.isChecked()
-        if voice:
+        if voice and voice['role'] == self.character:
             self.settings.setdefault('voices', {})[self.character] = voice['adapter']
         model = self.selected_model()
         provider = self.provider.currentData()
@@ -130,7 +134,8 @@ class Window(QMainWindow):
                 self.settings['chat_model'] = model
             else:
                 self.settings.setdefault('api_models', {})[provider] = model
-            self.settings.setdefault('reasoning_efforts', {})[self.model_setting_key(model)] = self.reasoning.currentData()
+            if provider != 'chatgpt' or model in self.model_details:
+                self.settings.setdefault('reasoning_efforts', {})[self.model_setting_key(model)] = self.reasoning.currentData()
         atomic_json(DATA / 'settings.json', self.settings)
 
     def set_fullscreen(self, enabled):
@@ -196,13 +201,7 @@ class Window(QMainWindow):
     def change_role(self, *_):
         self.player.stop()
         chosen = self.settings.get('voices', {}).get(self.character)
-        preferred = next((v for v in self.voices if v['role'] == self.character and v['adapter'] == chosen), None) or default_voice(self.voices, self.character)
-        self.voice_picker.blockSignals(True)
-        if preferred:
-            self.voice_picker.setCurrentIndex(next(i for i, v in enumerate(self.voices) if v['adapter'] == preferred['adapter']))
-        else:
-            self.voice_picker.setCurrentIndex(-1)
-        self.voice_picker.blockSignals(False)
+        self.populate_voices(chosen)
         self.render_history()
         self.refresh_memory_view()
         self.scene_role.setText(ROLES[self.character]['name'] + ' · ' + SERVICES[self.provider.currentData()]['name'])
@@ -214,17 +213,21 @@ class Window(QMainWindow):
         selected = self.voice_picker.currentData()
         chosen = selected['adapter'] if selected and selected['role'] == self.character else self.settings.get('voices', {}).get(self.character)
         self.voices = voice_catalog()
-        preferred = next((v for v in self.voices if v['role'] == self.character and v['adapter'] == chosen), None) or default_voice(self.voices, self.character)
+        self.populate_voices(chosen)
+        self.save_settings()
+        count = self.voice_picker.count()
+        self.set_status(f'声音列表已刷新，{ROLES[self.character]["name"]}找到 {count} 个训练版本。')
+
+    def populate_voices(self, chosen):
+        voices = [voice for voice in self.voices if voice['role'] == self.character]
+        preferred = next((voice for voice in voices if voice['adapter'] == chosen), None) or default_voice(voices, self.character)
         self.voice_picker.blockSignals(True)
         self.voice_picker.clear()
-        for voice in self.voices:
+        for voice in voices:
             self.voice_picker.addItem(voice['name'], voice)
             self.voice_picker.setItemData(self.voice_picker.count()-1, voice['adapter'], Qt.ItemDataRole.ToolTipRole)
-        self.voice_picker.setCurrentIndex(next((i for i, v in enumerate(self.voices) if v == preferred), -1))
+        self.voice_picker.setCurrentIndex(voices.index(preferred) if preferred else -1)
         self.voice_picker.blockSignals(False)
-        self.save_settings()
-        count = sum(v['role'] == self.character for v in self.voices)
-        self.set_status(f'声音列表已刷新，{ROLES[self.character]["name"]}找到 {count} 个训练版本。')
 
     def open_settings_page(self):
         self.refresh_voices()
@@ -308,8 +311,7 @@ class Window(QMainWindow):
     def select_account(self, *_):
         self.auth.active = self.accounts.currentData()
         self.auth.save()
-        self.models.clear()
-        self.model_details = {}
+        self.change_provider()
         self.set_status('已选择账号，请读取聊天模型；未登录的账号请先登录。')
 
     def change_provider(self, *_):
@@ -323,7 +325,9 @@ class Window(QMainWindow):
         self.models.clear()
         self.models.setEditable(not subscription)
         self.model_details = {}
-        if not subscription:
+        if subscription:
+            self.restore_model_selection(self.settings.get('chat_model'))
+        else:
             config = self.services.get(provider)
             self.base_url.setText(config['base_url'])
             self.api_key.setText(config['api_key'])
@@ -332,8 +336,7 @@ class Window(QMainWindow):
                 self.models.addItem(name, name)
                 self.models.setItemData(self.models.count()-1, '预设模型 ID，尚未确认当前接口和账号可用。', Qt.ItemDataRole.ToolTipRole)
             saved = self.settings.get('api_models', {}).get(provider)
-            if saved:
-                self.models.setEditText(saved)
+            self.restore_model_selection(saved)
         self.models.blockSignals(False)
         self.change_model()
         self.service_note.setText(
@@ -345,6 +348,18 @@ class Window(QMainWindow):
         account = self.auth.account()
         if subscription and account and account.get('access_token'):
             QTimer.singleShot(0, lambda: self.load_models() if self.provider.currentData() == 'chatgpt' and not self.busy else None)
+
+    def restore_model_selection(self, saved):
+        if not saved:
+            return
+        index = self.models.findData(saved)
+        if index >= 0:
+            self.models.setCurrentIndex(index)
+        elif self.models.isEditable():
+            self.models.setEditText(saved)
+        else:
+            self.models.addItem(saved, saved)
+            self.models.setCurrentIndex(self.models.count() - 1)
 
     def save_api_config(self):
         try:
@@ -402,10 +417,7 @@ class Window(QMainWindow):
                     if self.models.findData(name) < 0:
                         self.models.addItem(name, name)
                         self.models.setItemData(self.models.count()-1, '预设模型 ID：当前接口未列出，请确认接入地址与账号权限。', Qt.ItemDataRole.ToolTipRole)
-            index = self.models.findData(saved)
-            self.models.setCurrentIndex(max(index, 0))
-            if not subscription and saved and index < 0:
-                self.models.setEditText(saved)
+            self.restore_model_selection(saved)
             self.models.blockSignals(False)
             self.change_model()
             self.set_status('连接成功，可以开始聊天。' if subscription else
@@ -488,6 +500,7 @@ class Window(QMainWindow):
         self.speech_job = job
         self.set_busy(True)
         self.set_status('等待回复…' if job['awaiting_reply'] else '正在生成语音…')
+        self.settings_status.setText('正在准备语音…')
         try:
             output = Path(job['output'])
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -529,15 +542,21 @@ class Window(QMainWindow):
         if not job or event.get('request_id') != job['request_id']:
             return
         if event.get('type') == 'status':
+            self.settings_status.setText(event['message'])
             if not job['awaiting_reply']:
-                self.set_status(event['message'])
+                self.status.setText('正在生成语音…')
+        elif event.get('type') == 'progress':
+            step, total = event.get('step'), event.get('total')
+            if type(step) is int and type(total) is int and 0 < step <= total:
+                self.settings_status.setText(f'语音采样  {step} / {total}' if step < total else
+                                             f'语音采样  {step} / {total} · 正在完成音频…')
         elif event.get('type') == 'error':
             self.finish_speech_failure('语音合成失败，可在历史记录中重试。' + event['message'])
         elif event.get('type') == 'done':
             try:
                 if event.get('output') != job['output']:
                     raise OSError('语音文件无效。')
-                duration(job['output'])
+                seconds = duration(job['output'])
             except (OSError, EOFError, ValueError, wave.Error):
                 self.finish_speech_failure('语音文件不完整，可在历史记录中重试。')
                 return
@@ -551,6 +570,11 @@ class Window(QMainWindow):
             self.set_busy(False)
             self.last_audio = job['output']
             self.set_status('语音已生成，可在历史记录中重播。')
+            elapsed = event.get('inference')
+            detail = f'录音时长 {seconds:.2f} 秒'
+            if isinstance(elapsed, (float, int)):
+                detail += f' · 合成耗时 {elapsed:.1f} 秒'
+            self.settings_status.setText(f'语音已生成 · {detail}')
             if job['autoplay']:
                 self.play(job['output'])
 
