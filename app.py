@@ -58,6 +58,7 @@ class Window(QMainWindow):
         super().__init__()
         self.setWindowTitle('VoiceChat · 角色语音聊天')
         self.resize(1280, 720)
+        self.settings_path = DATA / 'settings.json'
         self.settings = load_settings()
         self.restoring_settings = True
         self.history = History()
@@ -78,6 +79,7 @@ class Window(QMainWindow):
         self.task = None
         self.busy = False
         self.closing = False
+        self.shutdown_done = False
         self.speech_job = None
         self.speech_buffer = b''
         self.last_audio = None
@@ -150,7 +152,7 @@ class Window(QMainWindow):
                 self.settings.setdefault('api_models', {})[provider] = model
             if provider != 'chatgpt' or model in self.model_details:
                 self.settings.setdefault('reasoning_efforts', {})[self.model_setting_key(model)] = self.reasoning.currentData()
-        atomic_json(DATA / 'settings.json', self.settings)
+        atomic_json(self.settings_path, self.settings)
 
     def set_fullscreen(self, enabled):
         if enabled != self.isFullScreen():
@@ -895,6 +897,9 @@ class Window(QMainWindow):
         self.render_history()
 
     def closeEvent(self, event):
+        if self.shutdown_done:
+            event.accept()
+            return
         self.closing = True
         self.player.stop()
         if self.task and self.task.isRunning():
@@ -907,6 +912,7 @@ class Window(QMainWindow):
         self.process.kill()
         self.process.waitForFinished(2000)
         self.save_settings()
+        self.shutdown_done = True
         event.accept()
 
 

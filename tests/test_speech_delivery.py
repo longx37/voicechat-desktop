@@ -1,4 +1,5 @@
 import json
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import tempfile
@@ -34,9 +35,9 @@ class SpeechDeliveryTest(unittest.TestCase):
             reply = {'ja': 'よかった。', 'zh': '太好了。', 'model': 'fixture', 'voice_tone': 'happy'}
             with patch('core.DATA', data), patch('app.DATA', data), patch('auth.DATA', data), \
                  patch.dict(core.ROLES, roles, clear=True), patch('app.voice_catalog', return_value=voices), \
-                 patch('chat.reply', return_value=reply) as request:
+                 patch('chat.reply', return_value=reply) as request, ExitStack() as lifetime:
                 window = app.Window()
-                self.addCleanup(window.close)
+                lifetime.callback(window.close)
                 window.models.addItem('Fixture', 'fixture')
                 window.input.setPlainText('今天有好消息')
                 with patch.object(window.process, 'state', return_value=QProcess.ProcessState.Running), \
@@ -79,7 +80,6 @@ class SpeechDeliveryTest(unittest.TestCase):
                     self.assertFalse(window.busy)
                     request.assert_called_once()
                     play.assert_called_once_with(retry['output'])
-                window.close()
 
     def test_saved_pending_reply_is_recoverable_and_unknown_tone_defaults(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -211,3 +211,19 @@ class SpeechDeliveryTest(unittest.TestCase):
                 saved = core.load_settings()
                 self.assertEqual(saved['reasoning_efforts']['saved-model'], 'high')
                 self.assertEqual(saved['chat_model'], 'saved-model')
+
+    def test_window_shutdown_saves_only_to_its_original_settings_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder) / 'original'
+            other = Path(folder) / 'other'
+            core.atomic_json(other / 'settings.json', {'role': 'preserve-me'})
+            before = (other / 'settings.json').read_bytes()
+            with patch('core.DATA', original), patch('app.DATA', original), patch('auth.DATA', original):
+                window = app.Window()
+            with patch('core.DATA', other), patch('app.DATA', other):
+                window.close()
+                initial = (original / 'settings.json').read_bytes()
+                window.settings['role'] = 'second-close'
+                window.close()
+            self.assertEqual((other / 'settings.json').read_bytes(), before)
+            self.assertEqual((original / 'settings.json').read_bytes(), initial)
