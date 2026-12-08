@@ -21,6 +21,28 @@ USER_ASSETS = DATA / 'assets' if FROZEN else APP / 'assets'
 LEGACY_MARKER = USER_HOME / 'legacy-source.txt'
 
 
+def speech_python_launch(python):
+    """Launch uv's Windows CPython venv without its embedded interpreter path."""
+    if os.name != 'nt' or python.name.lower() != 'python.exe' or python.parent.name.lower() != 'scripts':
+        return python, {}
+    config = python.parent.parent / 'pyvenv.cfg'
+    if not config.is_file():
+        return python, {}
+    metadata = {}
+    for line in config.read_text(encoding='utf-8-sig').splitlines():
+        key, equals, value = line.partition('=')
+        if equals:
+            metadata[key.strip().lower()] = value.strip()
+    if 'uv' not in metadata or metadata.get('implementation', '').lower() != 'cpython':
+        return python, {}
+    home = Path(metadata.get('home', ''))
+    executable = home / 'python.exe'
+    if not home.is_absolute() or not executable.is_file():
+        raise FileNotFoundError('TTS 虚拟环境配置中的 Python 不存在，请修复语音运行环境。')
+    # This is the same environment marker used by CPython's Windows venv launcher.
+    return executable, {'__PYVENV_LAUNCHER__': str(python)}
+
+
 def register_legacy_install(source):
     if (source / 'data/settings.json').is_file() or (source / 'data/history.sqlite3').is_file():
         LEGACY_MARKER.parent.mkdir(parents=True, exist_ok=True)

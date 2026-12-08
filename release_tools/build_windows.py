@@ -54,7 +54,7 @@ def build(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--version', default='0.1.2')
+    parser.add_argument('--version', default='0.1.3')
     parser.add_argument('--feed', default=DEFAULT_FEED)
     parser.add_argument('--asset-url')
     parser.add_argument('--notes', default='Windows 安装版，支持应用内更新和旧版数据迁移。')

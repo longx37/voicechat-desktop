@@ -20,7 +20,7 @@ from core import APP, DATA, ROLES, History, atomic_json, default_voice, load_set
 from persona import player_name, PACKS, stage_policy
 from recordings import RecordingLibrary, duration
 from appearance import Appearance
-from profile_paths import FROZEN, USER_ASSETS, external_program, register_legacy_install
+from profile_paths import FROZEN, USER_ASSETS, external_program, register_legacy_install, speech_python_launch
 from stories import Stories, STAGES, next_stage
 
 
@@ -760,8 +760,14 @@ class Window(QMainWindow):
                 self.speech_buffer = b''
                 runtime = speech_runtime()
                 python = runtime.get('python', runtime['repo'] / '.venv/Scripts/python.exe')
+                program, variables = speech_python_launch(python)
+                environment = self.process.processEnvironment()
+                environment.remove('__PYVENV_LAUNCHER__')
+                for key, value in variables.items():
+                    environment.insert(key, value)
+                self.process.setProcessEnvironment(environment)
                 with external_program():
-                    self.process.start(str(python), ['-u', str(APP / 'tts_worker.py')])
+                    self.process.start(str(program), ['-u', str(APP / 'tts_worker.py')])
                     if not self.process.waitForStarted(3000):
                         raise OSError('语音后台启动失败，请检查 TTS 环境。')
             if not self.speech_job:
