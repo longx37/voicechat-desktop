@@ -771,11 +771,16 @@ class Window(QMainWindow):
         background = self.backgrounds.currentData() or self.appearance.background
         portrait = self.appearance.portrait(self.character, self.outfits.currentData()) if self.portrait_enabled.isChecked() else None
         self.centralWidget().set_art(background, portrait)
-        history_alpha = round(self.history_opacity.value() * 2.55)
-        self.history_page.setStyleSheet(f'#{self.history_page.objectName()} {{ background: rgba(25,21,21,{history_alpha}); }}')
+        for key, widget, rgb in (
+            ('dialogue', self.dialogue_panel, '104,76,56'),
+            ('input', self.input, '104,76,56'),
+            ('history', self.history_page, '25,21,21'),
+        ):
+            alpha = round(self.opacity_controls[key].value() * 255 / 100)
+            widget.setStyleSheet(f'#{widget.objectName()} {{ background: rgba({rgb},{alpha}); }}')
 
     def save_opacity(self, *_):
-        self.settings.setdefault('opacity',{})['history'] = self.history_opacity.value()
+        self.settings['opacity'] = {key: slider.value() for key, slider in self.opacity_controls.items()}
         self.save_settings()
         self.refresh_appearance()
 
