@@ -6,6 +6,7 @@ __pycache__/
 /assets/*
 !/assets/check.svg
 !/assets/daily_letter_watercolor.png
+!/assets/voicechat.ico
 /data/
 /HANDOFF.md
 /tools/

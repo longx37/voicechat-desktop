@@ -807,6 +807,9 @@ def build_settings(w):
     display.addRow('背景',w.backgrounds)
     w.outfits = QComboBox()
     display.addRow('服装',w.outfits)
+    w.expressions = QComboBox()
+    w.expressions.setToolTip('手动选择后会固定该表情。选择「跟随对话」恢复自动变化。')
+    display.addRow('表情',w.expressions)
     w.opacity_controls = {}
     for key, title, default in (('dialogue','对话与输入区背景不透明度',0),
                                 ('history','历史背景不透明度',82)):
@@ -823,6 +826,7 @@ def build_settings(w):
         display.addRow(title,row)
     w.backgrounds.currentIndexChanged.connect(w.save_appearance)
     w.outfits.currentIndexChanged.connect(w.save_appearance)
+    w.expressions.currentIndexChanged.connect(w.save_expression)
     w.portrait_enabled.toggled.connect(w.save_appearance)
 
     automatic = QCheckBox('自动领取每日来信')

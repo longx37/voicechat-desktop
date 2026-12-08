@@ -46,6 +46,14 @@ class Appearance:
             labels[key] = label
         return labels
 
+    def expression_options(self, character):
+        actor = self.catalog.get('actors', {}).get(character, {})
+        available = {key[2:] for outfit in self.wardrobe(character).values()
+                     for key in outfit.get('sprites', {}) if key.startswith('1-')}
+        return {item['code']: item['name'] for item in actor.get('expressions', [])
+                if isinstance(item, dict) and isinstance(item.get('code'), str)
+                and item['code'] != 'z' and item['code'] in available and isinstance(item.get('name'), str)}
+
     def pick(self, character, selected):
         outfits = self.wardrobe(character)
         if selected in outfits:
@@ -66,13 +74,13 @@ class Appearance:
         salt = int.from_bytes(sha256(f'{character}:{category}'.encode()).digest()[:4], 'big')
         return candidates[(self.day.toordinal()+salt) % len(candidates)] if candidates else None
 
-    def portrait(self, character, selected):
+    def portrait(self, character, selected, expression=''):
         if self.day != date.today():
             self.day = date.today()
             self.visual.clear()
         outfit = self.wardrobe(character).get(self.pick(character,selected), {})
         sprites = outfit.get('sprites', {})
-        emotion = self.visual.get(character, ('daily','a',''))[1]
+        emotion = expression or self.visual.get(character, ('daily','a',''))[1]
         return self.asset(sprites.get(f'1-{emotion}')) or self.asset(sprites.get('1-a')) or self.asset(sprites.get('neutral'))
 
     def context(self, character):

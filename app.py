@@ -9,7 +9,7 @@ import uuid
 import wave
 
 from PySide6.QtCore import QEvent, QLockFile, QProcess, QProcessEnvironment, QThread, QTimer, QUrl, Signal, Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QTextEdit
 
@@ -848,16 +848,19 @@ class Window(QMainWindow):
             self.refresh_letter()
 
     def refresh_appearance_controls(self):
-        outfits = self.appearance.options(self.character)
-        self.outfits.blockSignals(True)
-        self.outfits.clear()
-        self.outfits.addItem('按场景自动选择', '')
-        for key, label in outfits.items():
-            self.outfits.addItem(label, key)
-        choice = self.settings.get('outfits',{}).get(self.character,'')
-        self.outfits.setCurrentIndex(max(0,self.outfits.findData(choice)))
-        self.outfits.setEnabled(bool(outfits))
-        self.outfits.blockSignals(False)
+        for picker, key, automatic, options in (
+            (self.outfits, 'outfits', '按场景自动选择', self.appearance.options(self.character)),
+            (self.expressions, 'expressions', '跟随对话', self.appearance.expression_options(self.character)),
+        ):
+            picker.blockSignals(True)
+            picker.clear()
+            picker.addItem(automatic, '')
+            for value, label in options.items():
+                picker.addItem(label, value)
+            choice = self.settings.get(key, {}).get(self.character, '')
+            picker.setCurrentIndex(max(0,picker.findData(choice)))
+            picker.setEnabled(bool(options))
+            picker.blockSignals(False)
         self.refresh_appearance()
 
     def save_appearance(self, *_):
@@ -868,9 +871,15 @@ class Window(QMainWindow):
         self.save_settings()
         self.refresh_appearance()
 
+    def save_expression(self, *_):
+        self.settings.setdefault('expressions', {})[self.character] = self.expressions.currentData()
+        self.save_settings()
+        self.refresh_appearance()
+
     def refresh_appearance(self):
         background = self.backgrounds.currentData() or self.appearance.background
-        portrait = self.appearance.portrait(self.character, self.outfits.currentData()) if self.portrait_enabled.isChecked() else None
+        portrait = (self.appearance.portrait(self.character, self.outfits.currentData(), self.expressions.currentData())
+                    if self.portrait_enabled.isChecked() else None)
         self.centralWidget().set_art(background, portrait)
         opacity = self.opacity_controls['dialogue'].value()
         alpha = round(opacity * 255 / 100)
@@ -1130,8 +1139,13 @@ def apply_style(application):
 
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
+    if sys.platform == 'win32':
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('VoiceChat.Desktop')
     application = QApplication(sys.argv)
     application.setApplicationName('VoiceChat')
+    launcher_icon = DATA / 'assets' / 'launcher.ico'
+    application.setWindowIcon(QIcon(str(launcher_icon if launcher_icon.is_file() else APP / 'assets' / 'voicechat.ico')))
     application.setFont(QFont('Microsoft YaHei UI', 10))
     # Prevent two GUI instances from racing rotating OAuth refresh tokens.
     lock = QLockFile(str(DATA / 'application.lock'))

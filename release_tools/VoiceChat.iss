@@ -19,6 +19,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutputFolder}
 OutputBaseFilename=VoiceChat-Setup
+SetupIconFile={#BundleDir}\_internal\assets\voicechat.ico
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -34,7 +35,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VoiceChat"; Filename: "{app}\VoiceChat.exe"; WorkingDir: "{app}"
+Name: "{group}\VoiceChat"; Filename: "{app}\VoiceChat.exe"; WorkingDir: "{app}"; IconFilename: "{code:LauncherIcon}"; AppUserModelID: "VoiceChat.Desktop"
 
 [Run]
 Filename: "{app}\VoiceChat.exe"; WorkingDir: "{app}"; Description: "Launch VoiceChat"; Flags: nowait postinstall skipifsilent
@@ -43,6 +44,18 @@ Filename: "{app}\VoiceChat.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsil
 [Code]
 var
   UpdatePID: Integer;
+
+function LauncherIcon(Param: String): String;
+var
+  ProfileFolder: String;
+begin
+  ProfileFolder := GetEnv('VOICECHAT_PROFILE_DIR');
+  if ProfileFolder = '' then
+    ProfileFolder := ExpandConstant('{localappdata}\VoiceChat');
+  Result := AddBackslash(ProfileFolder) + 'data\assets\launcher.ico';
+  if not FileExists(Result) then
+    Result := ExpandConstant('{app}\VoiceChat.exe');
+end;
 
 function OpenProcess(DesiredAccess: Cardinal; InheritHandle: Boolean; ProcessId: Cardinal): THandle;
   external 'OpenProcess@kernel32.dll stdcall';

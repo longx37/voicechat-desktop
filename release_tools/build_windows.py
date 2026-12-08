@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FEED = 'https://github.com/longx37/voicechat-desktop/releases/latest/download/voicechat-update.json'
-PUBLIC_ASSETS = ('assets/check.svg', 'assets/daily_letter_watercolor.png')
+PUBLIC_ASSETS = ('assets/check.svg', 'assets/daily_letter_watercolor.png', 'assets/voicechat.ico')
 WORKER_FILES = ('tts_worker.py', 'core.py', 'profile_paths.py', 'stories.py', 'player.py', 'proper_names.py')
 
 
@@ -28,6 +28,7 @@ def build(args):
     command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--windowed', '--onedir',
                '--name', 'VoiceChat', '--paths', str(ROOT), '--distpath', str(bundle_root),
                '--workpath', str(intermediate / 'work'), '--specpath', str(intermediate),
+               '--icon', str(ROOT / 'assets/voicechat.ico'),
                '--add-data', f'{config}{os.pathsep}.']
     for entry in (*PUBLIC_ASSETS, *WORKER_FILES, 'roles.example.json', 'speech-runtime.example.json'):
         path = ROOT / entry
@@ -53,7 +54,7 @@ def build(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--version', default='0.1.0')
+    parser.add_argument('--version', default='0.1.1')
     parser.add_argument('--feed', default=DEFAULT_FEED)
     parser.add_argument('--asset-url')
     parser.add_argument('--notes', default='Windows 安装版，支持应用内更新和旧版数据迁移。')

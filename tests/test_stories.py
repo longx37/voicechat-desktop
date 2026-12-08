@@ -75,13 +75,18 @@ class StoryTest(unittest.TestCase):
             scene=assets/'scene'
             scene.mkdir()
             (scene/'portrait.png').touch()
+            (scene/'happy.png').touch()
             catalog={'actors':{'demo':{'outfits':{
-                'daily':{'name':'平常衣服','category':'daily_cool','sprites':{'1-a':'scene/portrait.png'}},
+                'daily':{'name':'平常衣服','category':'daily_cool','sprites':{'1-a':'scene/portrait.png','1-g':'scene/happy.png'}},
                 'work':{'name':'工作服','category':'work','sprites':{'1-a':'scene/portrait.png'}},
-                'special':{'special':True}}}}}
+                'special':{'special':True}},'expressions':[
+                    {'code':'a','name':'日常'}, {'code':'g','name':'笑容'}, {'code':'z','name':'排除项'}]}}}
             (scene/'catalog.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
             art=Appearance(assets,assets/'missing.json')
             self.assertEqual(art.portrait('demo',''),scene/'portrait.png')
+            self.assertEqual(art.expression_options('demo'), {'a':'日常','g':'笑容'})
+            self.assertEqual(art.portrait('demo','daily','g'), scene/'happy.png')
+            self.assertEqual(art.portrait('demo','work','g'), scene/'portrait.png')
             self.assertNotIn('special',art.options('demo'))
             result={'ja':'着替えるね。','zh':'好呀，我去换。','visual':{'outfit':{
                 'id':'work','request_quote':'换上工作服','consent_quote':'好呀','agreed':True}}}
