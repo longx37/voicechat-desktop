@@ -838,6 +838,7 @@ class Window(QMainWindow):
         self.set_busy(False)
         self.set_status(status)
         if job and 'letter_key' in job:
+            self.letter_error = status
             self.refresh_letter()
 
     def refresh_appearance_controls(self):
@@ -867,7 +868,10 @@ class Window(QMainWindow):
         self.centralWidget().set_art(background, portrait)
         opacity = self.opacity_controls['dialogue'].value()
         alpha = round(opacity * 255 / 100)
-        backdrop_style = f'#chatBackdrop {{ background:rgba(255,252,247,{alpha}); border:0; }}'
+        backdrop_style = ('#chatBackdrop { border:0; background:qlineargradient('
+                          'x1:0,y1:0,x2:0,y2:1,stop:0 rgba(255,252,247,0),'
+                          f'stop:0.10 rgba(255,252,247,{round(alpha * .72)}),'
+                          f'stop:0.24 rgba(255,252,247,{alpha}),stop:1 rgba(255,252,247,{alpha})); }}')
         if opacity >= 60:
             backdrop_style += (' QLabel#speaker { color:#634833; }'
                                ' QTextEdit#messageInput { color:#34271e; placeholder-text-color:#624934; }'
@@ -1044,17 +1048,25 @@ def apply_style(application):
         QPushButton:hover { background:#42485b; } QPushButton:disabled { color:#64748b; background:#202c40; }
         QCheckBox { spacing:6px; }
         QWidget#sceneOverlay { background:rgba(18,22,28,155); }
-        QWidget#letterOverlay { background:rgba(255,248,236,222); }
-        QWidget#letterOverlay QLabel#pageTitle { font-family:'Microsoft YaHei UI'; font-style:normal; font-size:29px; font-weight:600; color:#79583e; }
-        QFrame#letterSheet { background:rgba(255,252,247,235); border:1px solid #d9c5aa; border-radius:8px; }
-        QLabel#letterTitle { color:#79583e; font-size:22px; font-weight:600; }
-        QLabel#letterBody { color:#34271e; font-size:19px; }
-        QLabel#letterTranslation { color:#624934; font-size:15px; }
-        QLabel#letterStatus { color:#826449; font-size:13px; }
-        QWidget#letterOverlay QPushButton, QWidget#letterOverlay QToolButton#pageBack {
-            background:#e9d4b4; color:#644b32; border:1px solid #bea17a; border-radius:5px; }
-        QWidget#letterOverlay QPushButton:hover, QWidget#letterOverlay QToolButton#pageBack:hover { background:#f4e2c6; }
-        QWidget#letterOverlay QPushButton:disabled { background:#ecdfcb; color:#a18c75; }
+        QWidget#storyOverlay, QWidget#storyContent { background:#fff9ef; }
+        QScrollArea#storyScroll { background:#fff9ef; border:0; }
+        QWidget#storyOverlay QLabel { color:#251d17; font-size:14px; }
+        QWidget#storyOverlay QLabel#storyHeading { font-size:22px; font-weight:500; }
+        QWidget#storyOverlay QLabel#storyTitle { font-size:16px; font-weight:600; }
+        QWidget#storyOverlay QLabel#storySmall { font-size:12px; }
+        QWidget#storyOverlay QLabel#letterTranslation { color:#766356; }
+        QToolButton#storyBack { background:#ebd8bc; color:#513e2e; border:0; border-radius:8px; font-size:22px; }
+        QToolButton#storyBack:hover { background:#e3cbaa; }
+        QWidget#storyOverlay QPushButton { background:transparent; color:#78573d; border:1px solid #b29d85;
+            border-radius:18px; min-height:34px; padding:0 16px; font-size:14px; }
+        QWidget#storyOverlay QPushButton[storyAction="filled"] { background:#78573d; color:#fff9ef; border-color:#78573d; }
+        QWidget#storyOverlay QPushButton[storyAction="text"] { border-color:transparent; }
+        QWidget#storyOverlay QPushButton:hover { background:#f0e4d3; }
+        QWidget#storyOverlay QPushButton[storyAction="filled"]:hover { background:#88674e; }
+        QWidget#storyOverlay QPushButton:disabled { color:#a18c75; border-color:#e2d5c5; }
+        QWidget#storyOverlay QPushButton[storyAction="filled"]:disabled { background:#ebded0; color:#9b8878; }
+        QWidget#storyOverlay QProgressBar { background:#ebd8bc; border:0; border-radius:2px; }
+        QWidget#storyOverlay QProgressBar::chunk { background:#78573d; border-radius:2px; }
         QLabel#pageTitle { font-family:Georgia; font-size:34px; font-style:italic; color:#e3d2ad; }
         QLabel#pageSubtitle, QLabel#pageRole { color:#a9a5a0; font-size:12px; }
         QScrollArea#backlogScroll, QScrollArea#settingsScroll, QWidget#backlogContent,

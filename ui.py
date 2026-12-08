@@ -4,7 +4,7 @@ from math import pi, sin
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QRectF, Qt, QSize, QTimer, QUrl, Signal, QVariantAnimation
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
     QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
     QTabWidget, QSlider, QProgressBar, QToolButton, QVBoxLayout, QWidget)
@@ -469,78 +469,144 @@ def render_recordings(w):
         w.recording_status.clear()
 
 
+class StorySwitch(QCheckBox):
+    def __init__(self, label):
+        super().__init__()
+        self.setAccessibleName(label)
+        self.setFixedSize(46, 26)
+
+    def hitButton(self, position):
+        return self.rect().contains(position)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QRectF(1, 1, 44, 24)
+        checked = self.isChecked()
+        painter.setOpacity(1 if self.isEnabled() else .45)
+        painter.setPen(QPen(QColor('#78573d' if checked else '#b29d85'), 1))
+        painter.setBrush(QColor('#78573d' if checked else '#f0e4d3'))
+        painter.drawRoundedRect(track, 12, 12)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor('#fff9ef' if checked else '#b29d85'))
+        painter.drawEllipse(QRectF(23, 4, 18, 18) if checked else QRectF(6, 6, 14, 14))
+        if self.hasFocus():
+            painter.setPen(QPen(QColor('#513e2e'), 1, Qt.PenStyle.DotLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(track, 12, 12)
+
+
+def story_page(w, title):
+    page = ScenePage(w)
+    page.setObjectName('storyOverlay')
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setSpacing(10)
+    header = QHBoxLayout()
+    heading = QLabel(title)
+    heading.setObjectName('storyHeading')
+    header.addWidget(heading, 1)
+    back = QToolButton()
+    back.setObjectName('storyBack')
+    back.setText('‹')
+    back.setToolTip('返回对话')
+    back.setAccessibleName('返回对话')
+    back.setFixedSize(40, 40)
+    back.clicked.connect(page.close_page)
+    header.addWidget(back)
+    page.back_button = back
+    layout.addLayout(header)
+    scroll = QScrollArea()
+    scroll.setObjectName('storyScroll')
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    panel = QWidget()
+    panel.setObjectName('storyContent')
+    content = QVBoxLayout(panel)
+    content.setContentsMargins(0, 0, 0, 0)
+    content.setSpacing(10)
+    content.setAlignment(Qt.AlignmentFlag.AlignTop)
+    scroll.setWidget(panel)
+    layout.addWidget(scroll, 1)
+    return page, content
+
+
 def build_stories(w):
-    w.letter_page = ScenePage(w)
-    w.letter_page.setObjectName('letterOverlay')
-    layout, _ = page_layout(w.letter_page, '今日来信', '')
-    sheet_row = QHBoxLayout()
-    sheet_row.addStretch(1)
-    sheet = QFrame()
-    sheet.setObjectName('letterSheet')
-    sheet.setMaximumWidth(820)
-    sheet_row.addWidget(sheet, 9)
-    sheet_row.addStretch(1)
-    layout.addLayout(sheet_row)
-    sheet_layout = QVBoxLayout(sheet)
-    sheet_layout.setContentsMargins(28, 24, 28, 24)
-    sheet_layout.setSpacing(12)
+    w.letter_page, layout = story_page(w, '今日来信')
+    w.letter_meta = QLabel()
+    w.letter_meta.setObjectName('storySmall')
     w.letter_title = QLabel()
-    w.letter_title.setObjectName('letterTitle')
+    w.letter_title.setObjectName('storyTitle')
     w.letter_body = QLabel()
-    w.letter_body.setObjectName('letterBody')
     w.letter_translation = QLabel()
     w.letter_translation.setObjectName('letterTranslation')
     w.letter_status = QLabel()
-    w.letter_status.setObjectName('letterStatus')
-    for label in (w.letter_title, w.letter_body, w.letter_translation, w.letter_status):
+    w.letter_status.setObjectName('storySmall')
+    for label in (w.letter_meta, w.letter_title, w.letter_body, w.letter_translation, w.letter_status):
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
-        sheet_layout.addWidget(label)
+        layout.addWidget(label)
     controls = QHBoxLayout()
     w.generate_letter = QPushButton('生成今日来信')
     w.generate_letter.clicked.connect(lambda: w.request_letter())
     w.play_letter = QPushButton('打开来信')
     w.play_letter.clicked.connect(w.open_or_play_letter)
-    w.talk_letter = QPushButton('聊聊这封信')
+    w.letter_voice_status = QLabel('语音生成中')
+    w.letter_voice_status.setObjectName('storySmall')
+    w.talk_letter = QPushButton('聊这件事')
+    w.talk_letter.setProperty('storyAction', 'filled')
     w.talk_letter.clicked.connect(lambda: w.choose_story_topic('letter'))
-    for button_widget in (w.generate_letter,w.play_letter,w.talk_letter):
-        controls.addWidget(button_widget)
+    for widget in (w.generate_letter, w.play_letter, w.letter_voice_status, w.talk_letter):
+        controls.addWidget(widget)
     controls.addStretch()
-    sheet_layout.addLayout(controls)
-    layout.addStretch()
-    page_footer(w.letter_page,layout)
-    w.letter_page.back_button.setIcon(icon('back', '#644b32'))
+    layout.addLayout(controls)
 
-    w.bond_page = ScenePage(w)
-    layout, _ = page_layout(w.bond_page,'关系手账','')
+    w.bond_page, layout = story_page(w, '关系手账')
     w.bond_label = QLabel()
-    w.bond_label.setObjectName('pageRole')
+    w.bond_label.setObjectName('storyTitle')
     layout.addWidget(w.bond_label)
+    w.bond_score_label = QLabel()
+    layout.addWidget(w.bond_score_label)
     w.bond_score = QProgressBar()
     w.bond_score.setRange(0,1000)
+    w.bond_score.setTextVisible(False)
+    w.bond_score.setFixedHeight(4)
     layout.addWidget(w.bond_score)
-    w.bond_growth = QCheckBox('随对话更新好感度')
+    growth = QHBoxLayout()
+    growth.addWidget(QLabel('允许关系成长'), 1)
+    w.bond_growth = StorySwitch('允许关系成长')
     w.bond_growth.toggled.connect(lambda value: w.adjust_bond('growth',value))
-    layout.addWidget(w.bond_growth)
-    layout.addWidget(QLabel('共同经历'))
-    w.shared_stories = QListWidget()
-    layout.addWidget(w.shared_stories,1)
-    controls = QHBoxLayout()
-    w.bond_talk = QPushButton('聊聊现在的关系')
+    growth.addWidget(w.bond_growth)
+    layout.addLayout(growth)
+    w.bond_prompt = QLabel()
+    w.bond_prompt.setWordWrap(True)
+    layout.addWidget(w.bond_prompt)
+    w.bond_talk = QPushButton('聊聊关系')
     w.bond_talk.clicked.connect(lambda: w.choose_story_topic('bond'))
     w.bond_confirm = QPushButton('确认下一阶段')
+    w.bond_confirm.setProperty('storyAction', 'filled')
     w.bond_confirm.clicked.connect(w.advance_bond)
     w.bond_defer = QPushButton('暂缓')
+    w.bond_defer.setProperty('storyAction', 'text')
     w.bond_defer.clicked.connect(lambda: w.adjust_bond('deferred',not w.stories.state(w.story_scope())['deferred']))
-    for button_widget in (w.bond_talk,w.bond_confirm,w.bond_defer):
-        controls.addWidget(button_widget)
-    layout.addLayout(controls)
-    page_footer(w.bond_page,layout)
+    for button_widget in (w.bond_talk, w.bond_confirm, w.bond_defer):
+        layout.addWidget(button_widget, 0, Qt.AlignmentFlag.AlignLeft)
+    w.shared_stories_heading = QLabel('共同经历')
+    w.shared_stories_heading.setObjectName('storyTitle')
+    layout.addWidget(w.shared_stories_heading)
+    w.shared_stories = QLabel()
+    w.shared_stories.setObjectName('storySmall')
+    w.shared_stories.setTextFormat(Qt.TextFormat.PlainText)
+    w.shared_stories.setWordWrap(True)
+    layout.addWidget(w.shared_stories)
 
 
 def show_letter(w):
     render_letter(w)
     w.letter_page.show_page()
+    letter = w.today_letter()
+    if not letter:
+        w.request_letter(automatic=True)
 
 
 def render_letter(w):
@@ -548,20 +614,27 @@ def render_letter(w):
     opened = bool(letter and letter['opened'])
     loading = w.letter_task is not None
     speaking = w.speech_job and letter and w.speech_job.get('letter_key') == [w.story_scope(), letter['day']]
-    w.generate_letter.setVisible(not letter)
+    playable = bool(letter and letter['audio'] and Path(letter['audio']).is_file())
+    w.generate_letter.setVisible(not letter and not loading)
     w.generate_letter.setEnabled(not w.busy and not loading)
-    w.play_letter.setVisible(bool(letter) and not speaking)
+    w.play_letter.setVisible(bool(letter) and (playable or (opened and not speaking and bool(w.letter_error))))
     w.play_letter.setEnabled(not w.busy)
-    w.talk_letter.setVisible(opened)
+    w.letter_voice_status.setVisible(bool(speaking))
+    w.talk_letter.setVisible(bool(letter))
     w.talk_letter.setEnabled(not w.busy)
-    w.letter_title.setText(letter['title'] if opened else '有一封未读来信' if letter else '今天的信还没送达')
-    w.letter_body.setText(letter['ja'] if opened else '')
-    w.letter_body.setVisible(opened)
-    w.letter_translation.setText(letter['zh'] if opened else '')
-    w.letter_translation.setVisible(opened and bool(letter['zh']))
-    w.play_letter.setText('播放来信语音' if opened and letter['audio'] and Path(letter['audio']).is_file()
-                          else '生成来信语音' if opened else '打开来信')
-    status = '正在写今天的来信…' if loading else w.status.text() if speaking else w.letter_error
+    suffix = f" · 续篇 {letter['episode']}/3" if letter and letter['episode'] > 1 else ''
+    w.letter_meta.setText(f"{letter['day']} · {ROLES[w.character]['name']}{suffix}" if letter else '')
+    w.letter_meta.setVisible(bool(letter))
+    w.letter_title.setText(letter['title'] if letter else '')
+    w.letter_title.setVisible(bool(letter and letter['title'] != letter['zh']))
+    w.letter_body.setText(letter['ja'] if letter else '')
+    w.letter_body.setVisible(bool(letter))
+    w.letter_translation.setText(letter['zh'] if letter else '')
+    w.letter_translation.setVisible(bool(letter and letter['zh']))
+    w.play_letter.setText('播放来信' if playable else '重试语音')
+    status = '正在写今天的来信…' if loading else w.letter_error
+    if not letter and not status:
+        status = '今天的来信还没生成。'
     w.letter_status.setText(status)
     w.letter_status.setVisible(bool(status))
 
@@ -578,22 +651,27 @@ def render_bond(w):
     offered = candidate if not state['deferred'] else None
     w.bond_label.setText(f"{ROLES[w.character]['name']} · {STAGES[state['stage']]}")
     w.bond_score.setValue(state['score'])
-    w.bond_score.setFormat(f"{state['score']} / 1000")
+    w.bond_score_label.setText(f"好感度 {state['score']} / 1000")
     w.bond_growth.blockSignals(True)
     w.bond_growth.setChecked(bool(state['growth']))
     w.bond_growth.blockSignals(False)
     w.bond_growth.setEnabled(not w.busy)
+    partner = offered == len(STAGES) - 1
+    w.bond_prompt.setText('可以聊聊彼此的心意。' if partner else '可以聊聊你们现在的相处方式。')
+    w.bond_prompt.setVisible(offered is not None)
     w.bond_talk.setVisible(offered is not None)
     w.bond_talk.setEnabled(not w.busy)
     w.bond_confirm.setVisible(offered is not None and bool(state['discussed']))
-    w.bond_confirm.setText(f'确认进入「{STAGES[offered]}」' if offered is not None else '确认下一阶段')
+    w.bond_confirm.setText('确认成为恋人' if partner else
+                           f'确认进入{STAGES[offered]}阶段' if offered is not None else '确认下一阶段')
     w.bond_confirm.setEnabled(not w.busy)
     w.bond_defer.setVisible(candidate is not None)
-    w.bond_defer.setText('重新考虑' if state['deferred'] else '暂缓')
+    w.bond_defer.setText('重新考虑关系话题' if state['deferred'] else '继续做朋友' if partner else '以后再聊')
     w.bond_defer.setEnabled(not w.busy)
-    w.shared_stories.clear()
-    for story in w.stories.shared(scope):
-        w.shared_stories.addItem(f"{story['day']}  {story['title']}")
+    memories = w.stories.shared(scope)
+    w.shared_stories_heading.setVisible(bool(memories))
+    w.shared_stories.setVisible(bool(memories))
+    w.shared_stories.setText('\n\n'.join(f"{story['day']} · {story['title']}" for story in memories))
 
 
 def build_settings(w):
