@@ -929,7 +929,7 @@ def apply_style(application):
         QLabel#speaker { color:#ffdeb1; font-size:16px; font-weight:600; background:transparent; }
         QTextBrowser#dialogueText { background:transparent; border:0; padding:0; }
         QTextEdit#messageInput { background:transparent; color:#fff9ee;
-            border:1px solid rgba(229,197,161,145); border-radius:7px; padding:5px 9px;
+            border:0; border-top:1px solid rgba(231,202,165,115); border-radius:0; padding:5px 9px;
             selection-background-color:#d8bb96; selection-color:#453323; }
         QLabel#status { color:#c6a586; background:transparent; font-size:11px; }
         QTextBrowser, QTextEdit, QComboBox, QLineEdit { background:#242d3c; border:1px solid #3c4558;
