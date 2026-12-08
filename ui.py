@@ -3,7 +3,7 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEvent, QRectF, Qt, QSize, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
     QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
     QTabWidget, QSlider, QProgressBar, QToolButton, QVBoxLayout, QWidget)
@@ -223,11 +223,14 @@ def build_ui(w, input_class):
     w.input.setPlaceholderText('在这里输入消息…')
     w.input.setToolTip('Enter 发送 · Shift+Enter 换行')
     w.input.setAcceptRichText(False)
-    palette = w.input.palette()
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor('#96816c'))
-    w.input.setPalette(palette)
     w.input.setFixedHeight(42)
     dialogue_layout.addWidget(w.input)
+    for text_widget in (w.dialogue_name, w.transcript, w.input.viewport()):
+        shadow = QGraphicsDropShadowEffect(text_widget)
+        shadow.setColor(QColor(38, 25, 17, 245))
+        shadow.setOffset(0, 1)
+        shadow.setBlurRadius(5)
+        text_widget.setGraphicsEffect(shadow)
     w.status = QLabel()
     w.status.setObjectName('status')
     w.status.setWordWrap(True)
@@ -600,7 +603,7 @@ def build_settings(w):
     w.outfits = QComboBox()
     display.addRow('服装',w.outfits)
     w.opacity_controls = {}
-    for key, title, default in (('dialogue','对话框不透明度',94),('input','输入框不透明度',100),('history','历史背景不透明度',82)):
+    for key, title, default in (('input','输入框不透明度',0),('history','历史背景不透明度',82)):
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setRange(0,100)
         slider.setValue(w.settings.get('opacity',{}).get(key,default))

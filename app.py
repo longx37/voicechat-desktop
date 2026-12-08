@@ -285,10 +285,10 @@ class Window(QMainWindow):
         if row:
             text = html.escape(row['text']).replace('\n', '<br>')
             translation = html.escape(row['translation']).replace('\n', '<br>')
-            self.transcript.setHtml(f'<p style="font-size:19px;color:#4e3e32">{text}</p>' +
-                (f'<p style="font-size:14px;color:#786551">{translation}</p>' if translation else ''))
+            self.transcript.setHtml(f'<p style="font-size:19px;color:#fff9ee">{text}</p>' +
+                (f'<p style="font-size:14px;color:#f1dcc1">{translation}</p>' if translation else ''))
         else:
-            self.transcript.setHtml('<p style="font-size:17px;color:#8c7760">在下方输入中文，开始聊天。</p>')
+            self.transcript.setHtml('<p style="font-size:17px;color:#f1dcc1">在下方输入中文，开始聊天。</p>')
         if self.history_page.isVisible():
             from ui import render_history
             render_history(self)
@@ -771,13 +771,15 @@ class Window(QMainWindow):
         background = self.backgrounds.currentData() or self.appearance.background
         portrait = self.appearance.portrait(self.character, self.outfits.currentData()) if self.portrait_enabled.isChecked() else None
         self.centralWidget().set_art(background, portrait)
-        for key, widget, rgb in (
-            ('dialogue', self.dialogue_panel, '255,248,233'),
-            ('input', self.input, '255,249,237'),
-            ('history', self.history_page, '25,21,21'),
-        ):
-            value = self.opacity_controls[key].value()
-            widget.setStyleSheet(f'#{widget.objectName()} {{ background: rgba({rgb},{round(value * 2.55)}); }}')
+        input_opacity = self.opacity_controls['input'].value()
+        translucent = input_opacity < 65
+        input_color = '#fff9ee' if translucent else '#3e2c20'
+        placeholder_color = '#eed7bb' if translucent else '#694e3a'
+        self.input.setStyleSheet(f'#messageInput {{ background: rgba(255,249,237,{round(input_opacity * 2.55)}); '
+                                 f'color:{input_color}; placeholder-text-color:{placeholder_color}; }}')
+        self.input.viewport().graphicsEffect().setEnabled(translucent)
+        history_alpha = round(self.opacity_controls['history'].value() * 2.55)
+        self.history_page.setStyleSheet(f'#{self.history_page.objectName()} {{ background: rgba(25,21,21,{history_alpha}); }}')
 
     def save_opacity(self, *_):
         self.settings['opacity'] = {key: slider.value() for key, slider in self.opacity_controls.items()}
@@ -923,14 +925,13 @@ def apply_style(application):
         QDialog { background:#1a202d; }
         QWidget#emptyScene { background:transparent; }
         QLabel#brand { color:#fff0d9; font-size:11px; letter-spacing:2px; background:transparent; }
-        QFrame#dialogue { background:rgba(255,248,233,205);
-            border:1px solid rgba(181,151,114,130); border-radius:8px; }
-        QLabel#speaker { color:#85613c; font-size:16px; font-weight:600; background:transparent; }
+        QFrame#dialogue { background:transparent; border:0; border-top:1px solid rgba(231,202,165,145); }
+        QLabel#speaker { color:#ffdeb1; font-size:16px; font-weight:600; background:transparent; }
         QTextBrowser#dialogueText { background:transparent; border:0; padding:0; }
-        QTextEdit#messageInput { background:rgba(253,245,230,238); color:#594635;
-            border:1px solid rgba(180,149,109,180); border-radius:7px; padding:5px 9px;
+        QTextEdit#messageInput { background:transparent; color:#fff9ee;
+            border:1px solid rgba(229,197,161,145); border-radius:7px; padding:5px 9px;
             selection-background-color:#d8bb96; selection-color:#453323; }
-        QLabel#status { color:#fff5e6; background:transparent; font-size:11px; }
+        QLabel#status { color:#c6a586; background:transparent; font-size:11px; }
         QTextBrowser, QTextEdit, QComboBox, QLineEdit { background:#242d3c; border:1px solid #3c4558;
             border-radius:5px; padding:6px; selection-background-color:#5c5872; }
         QToolButton { background:#202634; border:1px solid #3b3e4b; border-radius:12px; }
