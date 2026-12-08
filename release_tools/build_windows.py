@@ -32,7 +32,10 @@ def build(args):
     for entry in (*PUBLIC_ASSETS, *WORKER_FILES, 'roles.example.json', 'speech-runtime.example.json'):
         path = ROOT / entry
         command.extend(('--add-data', f'{path}{os.pathsep}{Path(entry).parent}'))
-    subprocess.run([*command, str(ROOT / 'release_tools/launch.py')], cwd=ROOT, check=True)
+    windows = Path(os.environ['SystemRoot'])
+    build_path = (Path(sys.executable).parent, Path(sys.base_prefix), windows / 'System32', windows)
+    environment = {**os.environ, 'PATH':os.pathsep.join(map(str, build_path))}
+    subprocess.run([*command, str(ROOT / 'release_tools/launch.py')], cwd=ROOT, env=environment, check=True)
     iscc = args.iscc or Path(os.environ['LOCALAPPDATA']) / 'Programs/Inno Setup 6/ISCC.exe'
     subprocess.run([str(iscc), f'/DAppVersion={args.version}', f'/DBundleDir={bundle_root / "VoiceChat"}',
                     f'/DOutputFolder={output}', str(ROOT / 'release_tools/VoiceChat.iss')], cwd=ROOT, check=True)
