@@ -773,7 +773,6 @@ class Window(QMainWindow):
         self.centralWidget().set_art(background, portrait)
         for key, widget, rgb in (
             ('dialogue', self.dialogue_panel, '104,76,56'),
-            ('input', self.input, '104,76,56'),
             ('history', self.history_page, '25,21,21'),
         ):
             alpha = round(self.opacity_controls[key].value() * 255 / 100)
@@ -923,7 +922,7 @@ def apply_style(application):
         QDialog { background:#1a202d; }
         QWidget#emptyScene { background:transparent; }
         QLabel#brand { color:#fff0d9; font-size:11px; letter-spacing:2px; background:transparent; }
-        QFrame#dialogue { background:transparent; border:0; border-top:1px solid rgba(231,202,165,145); }
+        QFrame#dialogue { background:transparent; border:0; }
         QLabel#speaker { color:#ffdeb1; font-size:16px; font-weight:600; background:transparent; }
         QTextBrowser#dialogueText { background:transparent; border:0; padding:0; }
         QFrame#inputSeparator { background:rgba(231,202,165,115); border:0; }

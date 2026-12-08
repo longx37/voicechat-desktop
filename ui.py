@@ -182,9 +182,10 @@ def build_ui(w, input_class):
     root_layout.setContentsMargins(0, 0, 0, 0)
     root_layout.addWidget(w.play_view)
     main = QVBoxLayout(w.play_view)
-    main.setContentsMargins(28, 22, 28, 12)
+    main.setContentsMargins(0, 22, 0, 12)
     main.setSpacing(6)
     header = QHBoxLayout()
+    header.setContentsMargins(28, 0, 28, 0)
     brand = QLabel('V O I C E C H A T')
     brand.setObjectName('brand')
     header.addWidget(brand)
@@ -204,7 +205,7 @@ def build_ui(w, input_class):
     dialogue.setObjectName('dialogue')
     dialogue.setMaximumHeight(166)
     panel_layout = QHBoxLayout(dialogue)
-    panel_layout.setContentsMargins(18, 8, 10, 8)
+    panel_layout.setContentsMargins(46, 8, 38, 8)
     panel_layout.setSpacing(12)
     dialogue_layout = QVBoxLayout()
     dialogue_layout.setSpacing(4)
@@ -262,7 +263,10 @@ def build_ui(w, input_class):
         controls.addWidget(control, row, column)
     panel_layout.addWidget(w.controls, 0, Qt.AlignmentFlag.AlignVCenter)
     main.addWidget(dialogue)
-    main.addWidget(w.status)
+    status_row = QHBoxLayout()
+    status_row.setContentsMargins(28, 0, 28, 0)
+    status_row.addWidget(w.status)
+    main.addLayout(status_row)
     w.setCentralWidget(root)
 
     build_settings(w)
@@ -607,7 +611,7 @@ def build_settings(w):
     w.outfits = QComboBox()
     display.addRow('服装',w.outfits)
     w.opacity_controls = {}
-    for key, title, default in (('dialogue','对话框不透明度',0), ('input','输入框不透明度',0),
+    for key, title, default in (('dialogue','对话与输入区背景不透明度',0),
                                 ('history','历史背景不透明度',82)):
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setRange(0,100)
