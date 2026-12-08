@@ -6,7 +6,7 @@ import httpx
 
 from auth import RESOURCE, api_error, check_cancel
 from core import parse_reply
-from persona import build_context
+from persona import build_context, reply_expression_rules
 from conversation_time import prepare_conversation
 from providers import SERVICES, model_info, reasoning_fields, service_error, validate_service
 
@@ -174,6 +174,7 @@ def reply(auth, character, history, model, cancel, reasoning_effort=None, servic
     recent_history, timing = prepare_conversation(history)
     context = []
     system, context_info = build_context(character, history, memory, timing=timing)
+    system += reply_expression_rules(recent_history)
     if extra_instructions:
         system += '\n' + extra_instructions
     # The local summary and cited facts bridge turns beyond this recent window.

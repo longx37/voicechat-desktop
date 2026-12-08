@@ -17,7 +17,7 @@ from profile_paths import APP, FROZEN, USER_HOME, external_program
 DEFAULT_FEED = 'https://github.com/longx37/voicechat-desktop/releases/latest/download/voicechat-update.json'
 RELEASE_CONFIG = APP / 'release-config.json'
 CONFIG = json.loads(RELEASE_CONFIG.read_text(encoding='utf-8')) if RELEASE_CONFIG.is_file() else {}
-VERSION = CONFIG.get('version', '0.1.1')
+VERSION = CONFIG.get('version', '0.1.2')
 FEED = CONFIG.get('feed', DEFAULT_FEED)
 SETUP_NAME = 'VoiceChat-Setup.exe'
 MAX_INSTALLER = 1024 ** 3

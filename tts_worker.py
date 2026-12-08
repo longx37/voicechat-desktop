@@ -13,6 +13,14 @@ from core import speech_runtime
 from player import speech_text
 
 PROTOCOL_OUT = sys.stdout
+PCM_PEAK_LIMIT = 10 ** (-1 / 20)  # Leave 1 dB of headroom in the saved WAV.
+
+
+def with_pcm_headroom(audio):
+    peak = float(audio.abs().amax())
+    if peak > PCM_PEAK_LIMIT:
+        return audio * (PCM_PEAK_LIMIT / peak)
+    return audio
 
 
 def emit(kind, **fields):
@@ -134,15 +142,16 @@ def main():
                         lora_adapter=job['adapter'], num_steps=steps, seed=42, cfg_guidance_mode='independent')
                     with sampling_progress(runtime.model, request_id, steps):
                         result = runtime.synthesize(request, log_fn=lambda _: None)
+                    audio = with_pcm_headroom(result.audio)
                     if request_id:
                         staging = work / output.name
                         try:
-                            save_wav(staging, result.audio, result.sample_rate)
+                            save_wav(staging, audio, result.sample_rate)
                             os.replace(staging, output)
                         finally:
                             staging.unlink(missing_ok=True)
                     else:
-                        save_wav(output, result.audio, result.sample_rate)
+                        save_wav(output, audio, result.sample_rate)
                 emit('done', request_id=request_id, output=job['output'], total=time.perf_counter()-started,
                      inference=time.perf_counter()-inference_start,
                      adapter=job['adapter'], sample_rate=result.sample_rate,
