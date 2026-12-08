@@ -471,16 +471,31 @@ def render_recordings(w):
 
 def build_stories(w):
     w.letter_page = ScenePage(w)
+    w.letter_page.setObjectName('letterOverlay')
     layout, _ = page_layout(w.letter_page, '今日来信', '')
+    sheet_row = QHBoxLayout()
+    sheet_row.addStretch(1)
+    sheet = QFrame()
+    sheet.setObjectName('letterSheet')
+    sheet.setMaximumWidth(820)
+    sheet_row.addWidget(sheet, 9)
+    sheet_row.addStretch(1)
+    layout.addLayout(sheet_row)
+    sheet_layout = QVBoxLayout(sheet)
+    sheet_layout.setContentsMargins(28, 24, 28, 24)
+    sheet_layout.setSpacing(12)
     w.letter_title = QLabel()
-    w.letter_title.setObjectName('pageRole')
+    w.letter_title.setObjectName('letterTitle')
     w.letter_body = QLabel()
+    w.letter_body.setObjectName('letterBody')
+    w.letter_translation = QLabel()
+    w.letter_translation.setObjectName('letterTranslation')
     w.letter_status = QLabel()
-    for label in (w.letter_title,w.letter_body,w.letter_status):
+    w.letter_status.setObjectName('letterStatus')
+    for label in (w.letter_title, w.letter_body, w.letter_translation, w.letter_status):
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
-        layout.addWidget(label)
-    layout.addStretch()
+        sheet_layout.addWidget(label)
     controls = QHBoxLayout()
     w.generate_letter = QPushButton('生成今日来信')
     w.generate_letter.clicked.connect(lambda: w.request_letter())
@@ -490,8 +505,11 @@ def build_stories(w):
     w.talk_letter.clicked.connect(lambda: w.choose_story_topic('letter'))
     for button_widget in (w.generate_letter,w.play_letter,w.talk_letter):
         controls.addWidget(button_widget)
-    layout.addLayout(controls)
+    controls.addStretch()
+    sheet_layout.addLayout(controls)
+    layout.addStretch()
     page_footer(w.letter_page,layout)
+    w.letter_page.back_button.setIcon(icon('back', '#644b32'))
 
     w.bond_page = ScenePage(w)
     layout, _ = page_layout(w.bond_page,'关系手账','')
@@ -528,18 +546,24 @@ def show_letter(w):
 def render_letter(w):
     letter = w.today_letter()
     opened = bool(letter and letter['opened'])
+    loading = w.letter_task is not None
+    speaking = w.speech_job and letter and w.speech_job.get('letter_key') == [w.story_scope(), letter['day']]
     w.generate_letter.setVisible(not letter)
-    w.generate_letter.setEnabled(not w.busy)
-    w.play_letter.setVisible(bool(letter))
+    w.generate_letter.setEnabled(not w.busy and not loading)
+    w.play_letter.setVisible(bool(letter) and not speaking)
     w.play_letter.setEnabled(not w.busy)
     w.talk_letter.setVisible(opened)
     w.talk_letter.setEnabled(not w.busy)
-    w.letter_title.setText(letter['title'] if opened else '有一封未读来信' if letter else '')
-    w.letter_body.setText(letter['ja'] + '\n\n' + letter['zh'] if opened else '')
+    w.letter_title.setText(letter['title'] if opened else '有一封未读来信' if letter else '今天的信还没送达')
+    w.letter_body.setText(letter['ja'] if opened else '')
+    w.letter_body.setVisible(opened)
+    w.letter_translation.setText(letter['zh'] if opened else '')
+    w.letter_translation.setVisible(opened and bool(letter['zh']))
     w.play_letter.setText('播放来信语音' if opened and letter['audio'] and Path(letter['audio']).is_file()
                           else '生成来信语音' if opened else '打开来信')
-    busy = w.letter_request or (w.speech_job and 'letter_key' in w.speech_job)
-    w.letter_status.setText(w.status.text() if busy or not letter else '')
+    status = '正在写今天的来信…' if loading else w.status.text() if speaking else w.letter_error
+    w.letter_status.setText(status)
+    w.letter_status.setVisible(bool(status))
 
 
 def show_bond(w):

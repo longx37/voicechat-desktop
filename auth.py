@@ -72,6 +72,7 @@ class Auth:
             atomic_json(self.host_path, {'host_id': 'urn:uuid:' + str(uuid.uuid4())})
         self.host = json.loads(self.host_path.read_text(encoding='utf-8'))['host_id']
         self.lock = threading.Lock()
+        self.save_lock = threading.Lock()
         self.accounts = []
         self.active = None
         if self.path.exists():
@@ -80,10 +81,11 @@ class Auth:
             self.active = stored.get('active')
 
     def save(self):
-        encrypted = dpapi(json.dumps({'accounts': self.accounts, 'active': self.active}).encode())
-        temp = self.path.with_suffix('.tmp')
-        temp.write_bytes(encrypted)
-        temp.replace(self.path)
+        with self.save_lock:
+            encrypted = dpapi(json.dumps({'accounts': self.accounts, 'active': self.active}).encode())
+            temp = self.path.with_suffix('.tmp')
+            temp.write_bytes(encrypted)
+            temp.replace(self.path)
 
     def account(self):
         return next((a for a in self.accounts if a['client_id'] == self.active), None)
@@ -174,9 +176,10 @@ class Auth:
             self.save()
         return record['email']
 
-    def access_token(self):
+    def access_token(self, account_id=None):
         with self.lock:
-            record = self.account()
+            record = (self.account() if account_id is None else
+                      next((a for a in self.accounts if a['client_id'] == account_id), None))
             if not record or not record.get('access_token'):
                 raise RuntimeError('请先使用 ChatGPT 登录。')
             if record['expires_at'] < time.time() + 90:

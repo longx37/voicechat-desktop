@@ -193,13 +193,18 @@ class SpeechDeliveryTest(unittest.TestCase):
                       'reasoning_efforts': {'saved-model': 'high'}}
             core.atomic_json(data / 'settings.json', config)
             with patch('core.DATA', data), patch('app.DATA', data), patch('auth.DATA', data), \
-                 patch.dict(core.ROLES, roles, clear=True), patch('app.voice_catalog', return_value=voices):
+                 patch.dict(core.ROLES, roles, clear=True), patch('app.voice_catalog', return_value=voices), \
+                 patch('auth.Auth.account', return_value={'access_token':'fixture'}), \
+                 patch.object(app.Window, 'load_models') as load_models:
                 window = app.Window()
                 try:
+                    QTest.qWait(1)
+                    load_models.assert_not_called()
                     self.assertEqual(window.character, 'saved')
                     self.assertEqual(window.voice_picker.count(), 1)
                     self.assertEqual(window.selected_voice()['adapter'], 'saved-adapter')
                     self.assertEqual(window.selected_model(), 'saved-model')
+                    self.assertEqual(window.reasoning.currentData(), 'high')
                     window.models.blockSignals(True)
                     window.models.clear()
                     window.models.addItem('Model returned by refresh', 'different-model')

@@ -166,7 +166,7 @@ async def stream_response(token, body, cancel, base_url=RESOURCE, protocol='resp
 
 
 def reply(auth, character, history, model, cancel, reasoning_effort=None, service=None, memory=None,
-          extra_instructions=''):
+          extra_instructions='', *, account_id=None):
     check_cancel(cancel)
     boundary = (memory or {}).get('context_after_id',0)
     if boundary:
@@ -200,6 +200,7 @@ def reply(auth, character, history, model, cancel, reasoning_effort=None, servic
         if reasoning_effort not in EFFORT_LABELS:
             raise ValueError('不支持的推理强度，请重新读取模型列表。')
         body['reasoning'] = {'effort': reasoning_effort}
-    text, actual_model = asyncio.run(stream_response(auth.access_token(), body, cancel))
+    token = auth.access_token(account_id=account_id) if account_id is not None else auth.access_token()
+    text, actual_model = asyncio.run(stream_response(token, body, cancel))
     check_cancel(cancel)
     return {**parse_reply(text), 'model': actual_model or model, 'context':context_info}

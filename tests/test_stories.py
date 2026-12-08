@@ -3,6 +3,7 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 import unittest
 from unittest.mock import patch
@@ -119,6 +120,9 @@ class StoryInterfaceTest(unittest.TestCase):
                     self.assertFalse(window.letter_arrival.isVisible())
                     self.assertTrue(window.today_letter()['opened'])
                     self.assertEqual(window.story_topic, (*key, 'letter'))
+                    self.assertTrue(window.letter_page.isVisible())
+                    self.assertFalse(window.play_view.isVisible())
+                    self.assertIn('有一封信', window.letter_translation.text())
                     self.assertIn('有一封信', window.transcript.toPlainText())
                 finally:
                     window.close()
@@ -161,13 +165,13 @@ class StoryInterfaceTest(unittest.TestCase):
                         ui.show_letter(window)
                         window.request_letter()
                         timeout=time.monotonic()+8
-                        while window.busy and time.monotonic()<timeout:
+                        while window.letter_task and time.monotonic()<timeout:
                             QTest.qWait(10)
                         self.assertFalse(window.busy,window.status.text())
                         self.assertFalse(window.today_letter()['opened'])
                         self.assertFalse(window.letter_body.text())
                         window.open_or_play_letter()
-                        self.assertIn('有一封信',window.letter_body.text())
+                        self.assertIn('有一封信',window.letter_translation.text())
                         window.request_letter()
                         request.assert_called_once()
                         window.choose_story_topic('letter')
@@ -176,4 +180,35 @@ class StoryInterfaceTest(unittest.TestCase):
                     ui.show_bond(window)
                     self.assertEqual(window.bond_score.value(),100)
                 finally:
+                    window.close()
+
+    def test_automatic_letter_does_not_block_chat(self):
+        with TemporaryDirectory() as folder:
+            data = Path(folder)
+            started, release = Event(), Event()
+
+            def reply(*args, **kwargs):
+                started.set()
+                release.wait(3)
+                return {'ja':'手紙です。','zh':'有一封信。','model':'fixture'}
+
+            with patch('core.DATA',data),patch('app.DATA',data),patch('auth.DATA',data), \
+                 patch('chat.reply',side_effect=reply) as request:
+                window = app.Window()
+                try:
+                    window.show()
+                    window.provider.setCurrentIndex(window.provider.findData('qwen'))
+                    with patch.object(window.services,'get',return_value={'api_key':'test-key'}):
+                        window.settings['auto_letter'] = True
+                        window.check_daily_letter()
+                        self.assertTrue(started.wait(2))
+                        self.assertTrue(window.send.isEnabled())
+                        self.assertFalse(window.busy)
+                        window.check_daily_letter()
+                        request.assert_called_once()
+                finally:
+                    release.set()
+                    timeout = time.monotonic() + 3
+                    while window.letter_task and time.monotonic() < timeout:
+                        QTest.qWait(10)
                     window.close()

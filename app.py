@@ -73,6 +73,8 @@ class Window(QMainWindow):
         self.scene_only = False
         self.letter_attempts = set()
         self.letter_request = None
+        self.letter_task = None
+        self.letter_error = ''
         self.reply_story = None
         self.auth = Auth()
         self.services = ServiceStore(DATA)
@@ -219,6 +221,8 @@ class Window(QMainWindow):
             self.reasoning.addItem(f'{chat.REASONING_LABELS[effort]} · {effort}', effort)
             self.reasoning.setItemData(self.reasoning.count()-1, level.get('description', ''), Qt.ItemDataRole.ToolTipRole)
         saved = self.settings.get('reasoning_efforts', {}).get(self.model_setting_key(model)) if model else None
+        if provider == 'chatgpt' and model not in self.model_details and saved in chat.REASONING_LABELS:
+            self.reasoning.addItem(f'{chat.REASONING_LABELS[saved]} · {saved}', saved)
         self.reasoning.setCurrentIndex(max(0, self.reasoning.findData(saved)))
         self.reasoning.blockSignals(False)
         self.reasoning.setEnabled(not self.busy and self.reasoning.count() > 1)
@@ -248,6 +252,7 @@ class Window(QMainWindow):
         self.player.stop()
         self.story_topic = None
         self.letter_intro = None
+        self.letter_error = ''
         chosen = self.settings.get('voices', {}).get(self.character)
         self.populate_voices(chosen)
         self.render_history()
@@ -400,10 +405,11 @@ class Window(QMainWindow):
             '文字、角色设定和最近对话将发送给当前 API 服务，费用由对应平台收取。密钥仅在本机加密保存。'
             + (' 千问建议复制控制台的 API Host，填写 https://实际域名/compatible-mode/v1；域名中的 WorkspaceId 必须替换为实际业务空间 ID，密钥须属于同一地域。' if provider == 'qwen' else '')
             + ' 模型列表不可用时，可以直接输入模型 ID。')
-        self.set_status('在右侧设置中登录并读取模型。' if subscription else '请在设置中保存 API 配置，再读取模型或手动填写模型 ID。')
-        account = self.auth.account()
-        if subscription and account and account.get('access_token'):
-            QTimer.singleShot(0, lambda: self.load_models() if self.provider.currentData() == 'chatgpt' and not self.busy else None)
+        authorized = bool(self.auth.account()) if subscription else bool(config['api_key'])
+        if authorized and self.selected_model():
+            self.set_status('已载入保存的聊天设置。')
+        else:
+            self.set_status('在右侧设置中登录并读取模型。' if subscription else '请在设置中保存 API 配置，再读取模型或手动填写模型 ID。')
 
     def restore_model_selection(self, saved):
         if not saved:
@@ -454,9 +460,6 @@ class Window(QMainWindow):
             return
         if task.error or task.cancel.is_set():
             self.set_status(task.error or '已取消。')
-            if task.kind == 'letter':
-                self.letter_request = None
-                self.refresh_letter()
         elif task.kind == 'login':
             self.refresh_accounts()
             self.set_status('登录完成，正在读取可用模型…')
@@ -485,16 +488,6 @@ class Window(QMainWindow):
             self.refresh_accounts()
             self.models.clear()
             self.set_status(task.result)
-        elif task.kind == 'letter':
-            scope, day = self.letter_request
-            self.letter_request = None
-            try:
-                episode, result = task.result
-                self.stories.save_letter(scope, day, result, episode)
-                self.set_status('今日来信已送达。')
-            except (ValueError, sqlite3.Error) as error:
-                self.set_status(f'来信未保存。{error}')
-            self.refresh_letter()
         elif task.kind == 'reply':
             result = task.result
             voice = self.selected_voice()
@@ -607,17 +600,19 @@ class Window(QMainWindow):
             self.story_topic = (*key, 'letter')
             self.letter_arrival.dismiss()
             self.render_scene_dialogue()
-            self.input.setFocus()
+            from ui import show_letter
+            show_letter(self)
 
     def request_letter(self, *, automatic=False):
-        if self.busy or self.today_letter():
+        if self.closing or self.busy or self.letter_task or self.today_letter():
             self.refresh_letter()
             return
         service = self.service_config()
         model = self.selected_model()
         if not model or (service is not None and not service.get('api_key')) or (service is None and not self.auth.account()):
             if not automatic:
-                self.letter_status.setText('请先设置可用的聊天模型和授权。')
+                self.letter_error = '请先设置可用的聊天模型和授权。'
+                self.refresh_letter()
             return
         day = date.today()
         scope = self.story_scope()
@@ -630,15 +625,40 @@ class Window(QMainWindow):
         character = self.character
         effort = self.reasoning.currentData()
         birthday = self.settings.get('birthday','')
+        account_id = self.auth.active if service is None else None
+        self.letter_error = ''
 
         def generate(cancel, report):
             prompt, episode = self.stories.letter_prompt(scope, day, birthday)
             prompt += f"\n当前应用关系阶段：{STAGES[self.stories.state(scope)['stage']]}。"
             reply = chat.reply(self.auth, character, history, model, cancel, effort, service,
-                               extra_instructions=prompt)
+                               extra_instructions=prompt, account_id=account_id)
             return episode, reply
 
-        self.run_task(generate, 'letter')
+        self.letter_task = Task(generate, 'letter', self)
+        self.letter_task.finished.connect(self.finish_letter_task)
+        self.letter_task.start()
+        self.refresh_letter()
+
+    def finish_letter_task(self):
+        task, self.letter_task = self.letter_task, None
+        scope, day = self.letter_request
+        self.letter_request = None
+        if not task.cancel.is_set():
+            if task.error:
+                self.letter_error = task.error
+            else:
+                try:
+                    episode, result = task.result
+                    self.stories.save_letter(scope, day, result, episode)
+                except (ValueError, sqlite3.Error) as error:
+                    self.letter_error = f'来信未保存。{error}'
+        if scope != self.story_scope():
+            self.letter_error = ''
+        task.deleteLater()
+        if self.closing:
+            self.close()
+            return
         self.refresh_letter()
 
     def refresh_letter(self):
@@ -656,8 +676,10 @@ class Window(QMainWindow):
             if pending.get('letter_key') == [scope, letter['day']]:
                 self.resume_saved_speech()
             else:
-                self.letter_status.setText('请先在录音管理中处理上一条任务。')
+                self.letter_error = '请先在录音管理中处理上一条任务。'
+                self.refresh_letter()
             return
+        self.letter_error = ''
         if letter['audio'] and Path(letter['audio']).is_file():
             self.play(letter['audio'])
         elif voice := self.selected_voice():
@@ -980,9 +1002,10 @@ class Window(QMainWindow):
             return
         self.closing = True
         self.player.stop()
-        if self.task and self.task.isRunning():
-            self.closing = True
-            self.task.cancel.set()
+        running = [task for task in (self.task, self.letter_task) if task and task.isRunning()]
+        if running:
+            for task in running:
+                task.cancel.set()
             self.set_status('正在结束后台任务，完成后关闭窗口…')
             event.ignore()
             return
@@ -1021,6 +1044,17 @@ def apply_style(application):
         QPushButton:hover { background:#42485b; } QPushButton:disabled { color:#64748b; background:#202c40; }
         QCheckBox { spacing:6px; }
         QWidget#sceneOverlay { background:rgba(18,22,28,155); }
+        QWidget#letterOverlay { background:rgba(255,248,236,222); }
+        QWidget#letterOverlay QLabel#pageTitle { font-family:'Microsoft YaHei UI'; font-style:normal; font-size:29px; font-weight:600; color:#79583e; }
+        QFrame#letterSheet { background:rgba(255,252,247,235); border:1px solid #d9c5aa; border-radius:8px; }
+        QLabel#letterTitle { color:#79583e; font-size:22px; font-weight:600; }
+        QLabel#letterBody { color:#34271e; font-size:19px; }
+        QLabel#letterTranslation { color:#624934; font-size:15px; }
+        QLabel#letterStatus { color:#826449; font-size:13px; }
+        QWidget#letterOverlay QPushButton, QWidget#letterOverlay QToolButton#pageBack {
+            background:#e9d4b4; color:#644b32; border:1px solid #bea17a; border-radius:5px; }
+        QWidget#letterOverlay QPushButton:hover, QWidget#letterOverlay QToolButton#pageBack:hover { background:#f4e2c6; }
+        QWidget#letterOverlay QPushButton:disabled { background:#ecdfcb; color:#a18c75; }
         QLabel#pageTitle { font-family:Georgia; font-size:34px; font-style:italic; color:#e3d2ad; }
         QLabel#pageSubtitle, QLabel#pageRole { color:#a9a5a0; font-size:12px; }
         QScrollArea#backlogScroll, QScrollArea#settingsScroll, QWidget#backlogContent,
