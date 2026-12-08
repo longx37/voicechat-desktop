@@ -771,18 +771,11 @@ class Window(QMainWindow):
         background = self.backgrounds.currentData() or self.appearance.background
         portrait = self.appearance.portrait(self.character, self.outfits.currentData()) if self.portrait_enabled.isChecked() else None
         self.centralWidget().set_art(background, portrait)
-        input_opacity = self.opacity_controls['input'].value()
-        translucent = input_opacity < 65
-        input_color = '#fff9ee' if translucent else '#3e2c20'
-        placeholder_color = '#eed7bb' if translucent else '#694e3a'
-        self.input.setStyleSheet(f'#messageInput {{ background: rgba(255,249,237,{round(input_opacity * 2.55)}); '
-                                 f'color:{input_color}; placeholder-text-color:{placeholder_color}; }}')
-        self.input.viewport().graphicsEffect().setEnabled(translucent)
-        history_alpha = round(self.opacity_controls['history'].value() * 2.55)
+        history_alpha = round(self.history_opacity.value() * 2.55)
         self.history_page.setStyleSheet(f'#{self.history_page.objectName()} {{ background: rgba(25,21,21,{history_alpha}); }}')
 
     def save_opacity(self, *_):
-        self.settings['opacity'] = {key: slider.value() for key, slider in self.opacity_controls.items()}
+        self.settings.setdefault('opacity',{})['history'] = self.history_opacity.value()
         self.save_settings()
         self.refresh_appearance()
 
@@ -928,8 +921,9 @@ def apply_style(application):
         QFrame#dialogue { background:transparent; border:0; border-top:1px solid rgba(231,202,165,145); }
         QLabel#speaker { color:#ffdeb1; font-size:16px; font-weight:600; background:transparent; }
         QTextBrowser#dialogueText { background:transparent; border:0; padding:0; }
-        QTextEdit#messageInput { background:transparent; color:#fff9ee;
-            border:0; border-top:1px solid rgba(231,202,165,115); border-radius:0; padding:5px 9px;
+        QFrame#inputSeparator { background:rgba(231,202,165,115); border:0; }
+        QTextEdit#messageInput { background:transparent; color:#fff9ee; placeholder-text-color:#eed7bb;
+            border:0; padding:5px 9px;
             selection-background-color:#d8bb96; selection-color:#453323; }
         QLabel#status { color:#c6a586; background:transparent; font-size:11px; }
         QTextBrowser, QTextEdit, QComboBox, QLineEdit { background:#242d3c; border:1px solid #3c4558;
