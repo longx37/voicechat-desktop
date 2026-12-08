@@ -9,9 +9,13 @@ __pycache__/
 /data/
 /HANDOFF.md
 /tools/
+/build/
+/dist/
+/build-windows.log
 /tests/*
 !/tests/test_auth.py
 !/tests/test_core.py
+!/tests/test_installation.py
 !/tests/test_providers.py
 !/tests/test_reasoning.py
 !/tests/test_speech_delivery.py

@@ -10,7 +10,7 @@ from player import player_name, player_profile
 from proper_names import character_names, name_tags
 from conversation_time import prepare_conversation, time_instructions
 
-PACKS = core.APP / 'characters'
+PACKS = core.CHARACTERS
 STOP = {'什么','怎么','可以','今天','一下','这个','那个','我们','你们','我的','你的','就是','还是','一个','一下','是不是'}
 THEMES = {
     '疲惫':('疲惫','疲れた','疲れて','疲れちゃ','疲れ気味','疲労','休息','休憩','劳累','累'),

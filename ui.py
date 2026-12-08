@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
 from core import APP, ROLES
 from providers import SERVICES
 from persona import player_name
+from profile_paths import USER_ASSETS
 from stories import STAGES, next_stage
+from update_panel import UpdatePanel
 
 PATHS = {
     'settings': '<path d="m10 3-1 3-3-1-2 3 2 2v4l-2 2 2 3 3-1 1 3h4l1-3 3 1 2-3-2-2v-4l2-2-2-3-3 1-1-3Z"/><circle cx="12" cy="12" r="3"/>',
@@ -50,7 +52,7 @@ class Scene(QWidget):
         if getattr(self, '_art_paths', None) == (background, portrait):
             return
         self._art_paths = (background, portrait)
-        self.background = QPixmap(str(background or APP / 'assets/game-background.png'))
+        self.background = QPixmap(str(background or USER_ASSETS / 'game-background.png'))
         self.portrait = QPixmap(str(portrait)) if portrait else QPixmap()
         self.portrait_source = QRectF(self.portrait.rect())
         if not self.portrait.isNull() and self.portrait.hasAlphaChannel():
@@ -835,6 +837,8 @@ def build_settings(w):
     save_birthday.clicked.connect(w.save_birthday)
     birthday_row.addWidget(save_birthday)
     data.addRow('生日（月-日）',birthday_row)
+    w.update_panel = UpdatePanel(w)
+    data.addRow('软件更新', w.update_panel)
     for content in (api_content,role_content,voice_content,display_content,data_content):
         content.addStretch()
     w.settings_status = QLabel()

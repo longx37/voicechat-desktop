@@ -20,6 +20,7 @@ from core import APP, DATA, ROLES, History, atomic_json, default_voice, load_set
 from persona import player_name, PACKS, stage_policy
 from recordings import RecordingLibrary, duration
 from appearance import Appearance
+from profile_paths import FROZEN, USER_ASSETS, external_program, register_legacy_install
 from stories import Stories, STAGES, next_stage
 
 
@@ -67,7 +68,7 @@ class Window(QMainWindow):
             self.history.release_pending_voice()
         self.recordings = RecordingLibrary(DATA / 'audio', self.history)
         self.stories = Stories(self.history)
-        self.appearance = Appearance(APP / 'assets', DATA / 'scene-catalog.json')
+        self.appearance = Appearance(USER_ASSETS, DATA / 'scene-catalog.json')
         self.story_topic = None
         self.letter_intro = None
         self.scene_only = False
@@ -97,6 +98,8 @@ class Window(QMainWindow):
         environment = QProcessEnvironment.systemEnvironment()
         environment.insert('PYTHONIOENCODING', 'utf-8')
         environment.insert('PYTHONUTF8', '1')
+        if FROZEN:
+            environment.insert('VOICECHAT_DATA_DIR', str(DATA))
         self.process.setProcessEnvironment(environment)
         self.process.readyReadStandardOutput.connect(self.read_speech)
         self.process.readyReadStandardError.connect(self.read_speech_log)
@@ -755,9 +758,12 @@ class Window(QMainWindow):
                 return
             if self.process.state() == QProcess.ProcessState.NotRunning:
                 self.speech_buffer = b''
-                self.process.start(str(speech_runtime()['repo'] / '.venv/Scripts/python.exe'), ['-u', str(APP / 'tts_worker.py')])
-                if not self.process.waitForStarted(3000):
-                    raise OSError('语音后台启动失败，请检查 TTS 环境。')
+                runtime = speech_runtime()
+                python = runtime.get('python', runtime['repo'] / '.venv/Scripts/python.exe')
+                with external_program():
+                    self.process.start(str(python), ['-u', str(APP / 'tts_worker.py')])
+                    if not self.process.waitForStarted(3000):
+                        raise OSError('语音后台启动失败，请检查 TTS 环境。')
             if not self.speech_job:
                 return
             payload = (json.dumps(self.speech_job, ensure_ascii=False) + '\n').encode('utf-8')
@@ -1007,6 +1013,9 @@ class Window(QMainWindow):
         self.closing = True
         self.player.stop()
         running = [task for task in (self.task, self.letter_task) if task and task.isRunning()]
+        update_task = self.update_panel.task
+        if update_task and update_task.isRunning():
+            running.append(update_task)
         if running:
             for task in running:
                 task.cancel.set()
@@ -1129,6 +1138,11 @@ def main():
     if not lock.tryLock(100):
         QMessageBox.information(None, 'VoiceChat', 'VoiceChat 已经运行，请切换到已有窗口。')
         return 0
+    if not FROZEN:
+        try:
+            register_legacy_install(APP)
+        except OSError:
+            pass
     apply_style(application)
     try:
         window = Window()

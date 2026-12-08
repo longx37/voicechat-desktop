@@ -5,11 +5,9 @@ import sqlite3
 import tempfile
 from contextlib import closing, contextmanager
 from pathlib import Path
+from profile_paths import APP, ROOT, DATA, CHARACTERS
 from stories import SCHEMA as STORY_SCHEMA, Stories, text_field
 
-APP = Path(__file__).resolve().parent
-ROOT = APP.parent
-DATA = APP / 'data'
 def load_roles():
     path = DATA / "roles.json"
     if path.is_file():

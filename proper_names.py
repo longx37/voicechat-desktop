@@ -7,7 +7,7 @@ import core
 
 
 def character_names():
-    path = core.APP/'characters/names.json'
+    path = core.CHARACTERS/'names.json'
     return _load_names(str(path),path.stat().st_mtime_ns) if path.exists() else []
 
 

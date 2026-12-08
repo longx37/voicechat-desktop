@@ -4,6 +4,14 @@ Windows 角色语音聊天客户端。使用 Python、PySide6 和 SQLite，支�
 
 ## 运行
 
+Windows 用户可从 [Releases](https://github.com/longx37/voicechat-desktop/releases) 下载 `VoiceChat-Setup.exe`。安装后从开始菜单打开 VoiceChat，或运行 `%LOCALAPPDATA%\Programs\VoiceChat\VoiceChat.exe`。可以在 Windows「设置 → 应用 → 已安装的应用」卸载。
+
+「设置 → 数据与来信 → 软件更新」显示当前版本，可检查更新、阅读说明并下载安装。软件通过 HTTPS 从 Releases 读取清单，验证安装包大小与 SHA-256 后退出并安装，成功后自动启动新版。源码启动可检查版本，覆盖安装由已安装的客户端发起。
+
+安装版把聊天、加密账户、角色配置和录音保存在 `%LOCALAPPDATA%\VoiceChat\data`。更新和卸载保留此目录。若在同一台电脑启动过源码版，安装版首次启动会从登记的旧位置复制聊天、配置和本地资源。也可在新用户目录初始化前运行 `VoiceChat.exe --import-legacy "D:\旧项目目录"`。语音模型和合成环境仍使用用户自行配置的资源。
+
+### 从源码运行
+
 ```powershell
 py -3.10 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -14,7 +22,7 @@ py -3.10 -m venv .venv
 
 ## 本地配置
 
-默认角色支持文字聊天。若使用自己的角色和声音，请将示例分别复制到 `data/roles.json` 和 `data/speech-runtime.json`，然后填入本机路径。相对路径以客户端目录的上一级为起点，也可填写绝对路径。语音后台需要单独的 Irodori-TTS Python 环境、匹配底模和 codec。角色的 `folder/outputs/run` 下需要完整 LoRA 检查点。
+默认角色支持文字聊天。若使用自己的角色和声音，请将示例分别复制到用户数据目录下的 `roles.json` 和 `speech-runtime.json`，然后填入本机路径。安装包内也附带两个示例文件，可在程序目录的 `_internal` 找到。建议填写绝对路径。语音后台需要已有的 Irodori-TTS 运行环境、匹配底模和 codec，配置中的 `python` 可指向已有环境的解释器。角色的 `folder/outputs/run` 下需要完整 LoRA 检查点。
 
 可以在 `characters/<角色 ID>/` 提供人设及剧情索引，在 `data/player.json` 设置显示名和读音。自选背景可保存为 `assets/game-background.png`。角色文件、背景、录音和本机数据应保存在忽略的路径中。
 
@@ -35,3 +43,14 @@ py -3.10 -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+## 构建发行版
+
+Windows x64 构建机需要 Python 3.10+ 和 Inno Setup 6。安装构建依赖后执行以下命令。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r release_tools/requirements-build.txt
+.\.venv\Scripts\python.exe release_tools/build_windows.py --version 0.1.0
+```
+
+将 `dist` 中的 `VoiceChat-Setup.exe` 与 `voicechat-update.json` 一起上传到与版本号对应的 GitHub Release，例如 `v0.1.0`。将其标记为最新发行版后，客户端可匿名读取更新清单。应用内没有 GitHub Token。发布前可以用 `--notes` 设置更新说明。打包将资源限制为通用界面素材、示例配置、应用程序和运行依赖。
