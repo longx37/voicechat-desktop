@@ -1,8 +1,9 @@
 """Visual-novel scene, in-scene pages and a bottom-right control cluster."""
 import html
+from math import pi, sin
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QRectF, Qt, QSize, QTimer, QUrl
+from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QRectF, Qt, QSize, QTimer, QUrl, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
     QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QTextBrowser, QTextEdit,
@@ -31,9 +32,19 @@ PATHS = {
 
 
 class Scene(QWidget):
+    clicked = Signal(object)
+
     def __init__(self):
         super().__init__()
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.set_art(None,None)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+            event.accept()
+            self.clicked.emit(event.button())
+        else:
+            super().mouseReleaseEvent(event)
 
     def set_art(self, background, portrait):
         if getattr(self, '_art_paths', None) == (background, portrait):
@@ -81,6 +92,78 @@ class Scene(QWidget):
             painter.drawPixmap(self.portrait_target(), self.portrait, self.portrait_source)
 
 
+class LetterArrival(QWidget):
+    accepted = Signal()
+
+    def __init__(self, scene):
+        super().__init__(scene)
+        self.key = None
+        self.setAccessibleName('收下今日来信')
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        scene.installEventFilter(self)
+        self.envelope = QLabel(self)
+        self.envelope.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.envelope.setScaledContents(True)
+        self.envelope.setPixmap(QPixmap(str(APP / 'assets/daily_letter_watercolor.png')))
+        shadow = QGraphicsDropShadowEffect(self.envelope)
+        shadow.setBlurRadius(26)
+        shadow.setColor(QColor(56, 41, 30, 165))
+        shadow.setOffset(3, 9)
+        self.envelope.setGraphicsEffect(shadow)
+        self.flight = QVariantAnimation(self)
+        self.flight.setStartValue(0.0)
+        self.flight.setEndValue(1.0)
+        self.flight.setDuration(1050)
+        self.flight.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.flight.valueChanged.connect(self.position_envelope)
+        self.hide()
+
+    def present(self, key):
+        self.key = key
+        self.setGeometry(self.parentWidget().rect())
+        self.position_envelope(0.0)
+        self.show()
+        self.raise_()
+        self.setFocus()
+        self.flight.start()
+
+    def dismiss(self):
+        self.flight.stop()
+        self.hide()
+        self.key = None
+
+    def position_envelope(self, progress):
+        width = min(round(self.width() * .58), self.height(), 380)
+        pixmap = self.envelope.pixmap()
+        height = round(width * pixmap.height() / max(1, pixmap.width()))
+        remaining = 1 - progress
+        x = (self.width() - width) / 2 - ((self.width() + width) / 2 + 24) * remaining
+        y = (self.height() - height) / 2 + (sin(progress * 2 * pi) * 24 - 46) * remaining
+        self.envelope.setGeometry(round(x), round(y), width, height)
+
+    def eventFilter(self, watched, event):
+        if watched is self.parentWidget() and event.type() == QEvent.Type.Resize and self.key:
+            self.setGeometry(watched.rect())
+            self.position_envelope(self.flight.currentValue())
+        return super().eventFilter(watched, event)
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        event.accept()
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.accepted.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+            self.accepted.emit()
+        else:
+            super().keyPressEvent(event)
+
+
 class ScenePage(QWidget):
     """An overlay within the scene; it never owns a native top-level window."""
     def __init__(self, owner):
@@ -113,7 +196,8 @@ class ScenePage(QWidget):
     def close_page(self):
         self.hide()
         self.owner.play_view.show()
-        self.owner.input.setFocus()
+        if not self.owner.maybe_show_letter():
+            self.owner.input.setFocus()
 
 
 def page_layout(page, title, subtitle):
@@ -274,6 +358,9 @@ def build_ui(w, input_class):
     backdrop_layout.addLayout(status_row)
     main.addWidget(w.chat_backdrop)
     w.setCentralWidget(root)
+    root.clicked.connect(w.scene_clicked)
+    w.letter_arrival = LetterArrival(root)
+    w.letter_arrival.accepted.connect(w.accept_arriving_letter)
 
     build_settings(w)
     build_history(w)

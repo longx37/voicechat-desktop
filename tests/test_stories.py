@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QTabWidget
 
@@ -95,6 +96,54 @@ class StoryInterfaceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.application = QApplication.instance() or QApplication([])
+
+    def test_unread_letter_arrives_once_and_queues_voice_on_accept(self):
+        with TemporaryDirectory() as folder:
+            data = Path(folder)
+            with patch('core.DATA',data), patch('app.DATA',data), patch('auth.DATA',data):
+                window = app.Window()
+                try:
+                    window.show()
+                    key = (window.story_scope(), date.today().isoformat())
+                    window.stories.save_letter(*key, {'ja':'お手紙です。','zh':'有一封信。'}, 1)
+                    self.assertTrue(window.maybe_show_letter())
+                    self.assertEqual(window.letter_arrival.key, key)
+                    self.assertIn('有一封信', window.transcript.toPlainText())
+                    self.assertFalse(window.today_letter()['opened'])
+                    self.assertFalse(window.maybe_show_letter())
+                    with patch.object(window, 'selected_voice', return_value={
+                            'adapter':'fixture', 'reference':'test.wav'}), patch.object(window, 'start_speech') as start:
+                        QTest.mouseClick(window.letter_arrival, Qt.MouseButton.LeftButton)
+                        start.assert_called_once()
+                    self.assertEqual(window.history.pending_speech_job()['letter_key'], list(key))
+                    self.assertFalse(window.letter_arrival.isVisible())
+                    self.assertTrue(window.today_letter()['opened'])
+                    self.assertEqual(window.story_topic, (*key, 'letter'))
+                    self.assertIn('有一封信', window.transcript.toPlainText())
+                finally:
+                    window.close()
+
+    def test_scene_only_mouse_and_space_preserve_draft(self):
+        with TemporaryDirectory() as folder:
+            data = Path(folder)
+            with patch('core.DATA',data), patch('app.DATA',data), patch('auth.DATA',data):
+                window = app.Window()
+                try:
+                    window.show()
+                    root = window.centralWidget()
+                    window.input.setFocus()
+                    QTest.keyClicks(window.input, 'draft with space')
+                    self.assertTrue(window.play_view.isVisible())
+                    QTest.mouseClick(root, Qt.MouseButton.RightButton)
+                    self.assertFalse(window.play_view.isVisible())
+                    QTest.mouseClick(root, Qt.MouseButton.LeftButton)
+                    self.assertTrue(window.play_view.isVisible())
+                    QTest.keyClick(root, Qt.Key.Key_Space)
+                    self.assertFalse(window.play_view.isVisible())
+                    QTest.mouseClick(root, Qt.MouseButton.LeftButton)
+                    self.assertEqual(window.input.toPlainText(), 'draft with space')
+                finally:
+                    window.close()
 
     def test_daily_letter_overlay_and_settings_tabs(self):
         with TemporaryDirectory() as folder:

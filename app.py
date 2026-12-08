@@ -69,6 +69,8 @@ class Window(QMainWindow):
         self.stories = Stories(self.history)
         self.appearance = Appearance(APP / 'assets', DATA / 'scene-catalog.json')
         self.story_topic = None
+        self.letter_intro = None
+        self.scene_only = False
         self.letter_attempts = set()
         self.letter_request = None
         self.reply_story = None
@@ -108,8 +110,7 @@ class Window(QMainWindow):
         self.letter_timer = QTimer(self)
         self.letter_timer.timeout.connect(self.check_daily_letter)
         self.letter_timer.start(60_000)
-        if self.settings.get('auto_letter'):
-            QTimer.singleShot(0, self.check_daily_letter)
+        QTimer.singleShot(0, self.check_daily_letter)
 
     def build_ui(self):
         from ui import build_ui
@@ -122,6 +123,30 @@ class Window(QMainWindow):
     def set_status(self, text):
         self.status.setText(text)
         self.settings_status.setText(text)
+
+    def hide_scene_ui(self):
+        if not self.play_view.isVisible() or self.letter_arrival.key:
+            return False
+        self.scene_only = True
+        self.play_view.hide()
+        self.centralWidget().setFocus()
+        return True
+
+    def scene_clicked(self, button):
+        if self.scene_only and button == Qt.MouseButton.LeftButton:
+            self.scene_only = False
+            self.play_view.show()
+            if not self.maybe_show_letter():
+                self.centralWidget().setFocus()
+        elif button == Qt.MouseButton.RightButton:
+            self.hide_scene_ui()
+
+    def keyPressEvent(self, event):
+        if (event.key() == Qt.Key.Key_Space and not event.modifiers()
+                and not event.isAutoRepeat() and self.hide_scene_ui()):
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
     def selected_model(self):
         return self.models.currentText().strip() if self.models.isEditable() else self.models.currentData()
@@ -222,6 +247,7 @@ class Window(QMainWindow):
     def change_role(self, *_):
         self.player.stop()
         self.story_topic = None
+        self.letter_intro = None
         chosen = self.settings.get('voices', {}).get(self.character)
         self.populate_voices(chosen)
         self.render_history()
@@ -287,6 +313,9 @@ class Window(QMainWindow):
     def render_scene_dialogue(self):
         rows = self.visible_messages()
         row = rows[-1] if rows else None
+        letter_key = self.letter_arrival.key or self.letter_intro
+        if letter_key and letter_key == (self.story_scope(), date.today().isoformat()) and (letter := self.today_letter()):
+            row = {'role':'assistant', 'text':letter['ja'], 'translation':letter['zh']}
         self.dialogue_name.setText(player_name() if row and row['role'] == 'user' else ROLES[self.character]['name'])
         light_backdrop = self.opacity_controls['dialogue'].value() >= 60
         primary = '#34271e' if light_backdrop else '#fff9ee'
@@ -492,6 +521,7 @@ class Window(QMainWindow):
             else:
                 self.set_status('文字回复已保存。')
         task.deleteLater()
+        self.maybe_show_letter()
 
     def send_message(self):
         if self.busy:
@@ -513,6 +543,7 @@ class Window(QMainWindow):
             self.set_status('请将每条消息控制在4000字以内。')
             return
         self.history.add(self.character, 'user', text)
+        self.letter_intro = None
         self.input.clear()
         self.render_history()
         self.generate_reply()
@@ -542,8 +573,41 @@ class Window(QMainWindow):
         return self.stories.letter(self.story_scope(), date.today().isoformat())
 
     def check_daily_letter(self):
-        if self.settings.get('auto_letter') and not self.closing:
+        if self.closing or self.maybe_show_letter():
+            return
+        if self.settings.get('auto_letter') and not self.today_letter():
             self.request_letter(automatic=True)
+
+    def maybe_show_letter(self):
+        if (self.closing or self.busy or not self.play_view.isVisible()
+                or self.letter_arrival.key or self.history.pending_speech_job()):
+            return False
+        letter = self.today_letter()
+        if not letter or letter['opened']:
+            return False
+        self.letter_arrival.present((self.story_scope(), letter['day']))
+        self.render_scene_dialogue()
+        return True
+
+    def accept_arriving_letter(self):
+        key = self.letter_arrival.key
+        if key != (self.story_scope(), date.today().isoformat()):
+            self.letter_arrival.dismiss()
+            self.render_scene_dialogue()
+            self.check_daily_letter()
+            return
+        try:
+            self.open_or_play_letter(autoplay=self.autoplay.isChecked())
+        except sqlite3.Error as error:
+            self.set_status(f'来信未能打开，可再试一次。{error}')
+            return
+        letter = self.today_letter()
+        if letter and letter['opened']:
+            self.letter_intro = key
+            self.story_topic = (*key, 'letter')
+            self.letter_arrival.dismiss()
+            self.render_scene_dialogue()
+            self.input.setFocus()
 
     def request_letter(self, *, automatic=False):
         if self.busy or self.today_letter():
@@ -580,8 +644,9 @@ class Window(QMainWindow):
     def refresh_letter(self):
         from ui import render_letter
         render_letter(self)
+        self.maybe_show_letter()
 
-    def open_or_play_letter(self):
+    def open_or_play_letter(self, *, autoplay=True):
         letter = self.today_letter()
         if self.busy or not letter:
             return
@@ -596,7 +661,7 @@ class Window(QMainWindow):
         if letter['audio'] and Path(letter['audio']).is_file():
             self.play(letter['audio'])
         elif voice := self.selected_voice():
-            job = self.speech_request(letter['ja'], voice, 'natural', autoplay=True)
+            job = self.speech_request(letter['ja'], voice, 'natural', autoplay=autoplay)
             job['letter_key'] = [scope, letter['day']]
             self.stories.open_letter(scope, letter['day'], job)
             self.start_speech(job)
@@ -738,6 +803,7 @@ class Window(QMainWindow):
                 self.refresh_letter()
             if job['autoplay']:
                 self.play(job['output'])
+            self.maybe_show_letter()
 
     def finish_speech_failure(self, status, *, keep=False):
         job, self.speech_job = self.speech_job, None
@@ -1027,6 +1093,7 @@ def main():
         window.set_fullscreen(True)
     else:
         window.show()
+    window.centralWidget().setFocus()
     return application.exec()
 
 

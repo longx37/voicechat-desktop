@@ -5,6 +5,7 @@ __pycache__/
 /characters/
 /assets/*
 !/assets/check.svg
+!/assets/daily_letter_watercolor.png
 /data/
 /HANDOFF.md
 /tools/
