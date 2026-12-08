@@ -279,19 +279,25 @@ class Window(QMainWindow):
             self.set_status('当前角色的自动记忆已清除，手动备注保留。')
 
     def render_history(self):
-        rows = self.visible_messages()
-        row = rows[-1] if rows else None
-        self.dialogue_name.setText(player_name() if row and row['role'] == 'user' else ROLES[self.character]['name'])
-        if row:
-            text = html.escape(row['text']).replace('\n', '<br>')
-            translation = html.escape(row['translation']).replace('\n', '<br>')
-            self.transcript.setHtml(f'<p style="font-size:19px;color:#fff9ee">{text}</p>' +
-                (f'<p style="font-size:14px;color:#f1dcc1">{translation}</p>' if translation else ''))
-        else:
-            self.transcript.setHtml('<p style="font-size:17px;color:#f1dcc1">在下方输入中文，开始聊天。</p>')
+        self.render_scene_dialogue()
         if self.history_page.isVisible():
             from ui import render_history
             render_history(self)
+
+    def render_scene_dialogue(self):
+        rows = self.visible_messages()
+        row = rows[-1] if rows else None
+        self.dialogue_name.setText(player_name() if row and row['role'] == 'user' else ROLES[self.character]['name'])
+        light_backdrop = self.opacity_controls['dialogue'].value() >= 60
+        primary = '#34271e' if light_backdrop else '#fff9ee'
+        secondary = '#624934' if light_backdrop else '#f1dcc1'
+        if row:
+            text = html.escape(row['text']).replace('\n', '<br>')
+            translation = html.escape(row['translation']).replace('\n', '<br>')
+            self.transcript.setHtml(f'<p style="font-size:19px;color:{primary}">{text}</p>' +
+                (f'<p style="font-size:14px;color:{secondary}">{translation}</p>' if translation else ''))
+        else:
+            self.transcript.setHtml(f'<p style="font-size:17px;color:{secondary}">在下方输入中文，开始聊天。</p>')
 
     def visible_messages(self):
         return [row for row in self.history.messages(self.character) if not row['awaiting_voice']]
@@ -771,17 +777,24 @@ class Window(QMainWindow):
         background = self.backgrounds.currentData() or self.appearance.background
         portrait = self.appearance.portrait(self.character, self.outfits.currentData()) if self.portrait_enabled.isChecked() else None
         self.centralWidget().set_art(background, portrait)
-        for key, widget, rgb in (
-            ('dialogue', self.dialogue_panel, '104,76,56'),
-            ('history', self.history_page, '25,21,21'),
-        ):
-            alpha = round(self.opacity_controls[key].value() * 255 / 100)
-            widget.setStyleSheet(f'#{widget.objectName()} {{ background: rgba({rgb},{alpha}); }}')
+        opacity = self.opacity_controls['dialogue'].value()
+        alpha = round(opacity * 255 / 100)
+        backdrop_style = f'#chatBackdrop {{ background:rgba(255,252,247,{alpha}); border:0; }}'
+        if opacity >= 60:
+            backdrop_style += (' QLabel#speaker { color:#634833; }'
+                               ' QTextEdit#messageInput { color:#34271e; placeholder-text-color:#624934; }'
+                               ' QLabel#status { color:#826449; }')
+        self.chat_backdrop.setStyleSheet(backdrop_style)
+        for text_widget in (self.dialogue_name, self.transcript, self.input.viewport(), self.status):
+            text_widget.graphicsEffect().setEnabled(opacity < 60)
+        history_alpha = round(self.opacity_controls['history'].value() * 255 / 100)
+        self.history_page.setStyleSheet(f'#{self.history_page.objectName()} {{ background:rgba(25,21,21,{history_alpha}); }}')
 
     def save_opacity(self, *_):
         self.settings['opacity'] = {key: slider.value() for key, slider in self.opacity_controls.items()}
         self.save_settings()
         self.refresh_appearance()
+        self.render_scene_dialogue()
 
     def set_auto_letter(self, enabled):
         self.settings['auto_letter'] = enabled
